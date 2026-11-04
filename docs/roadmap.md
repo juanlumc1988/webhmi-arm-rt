@@ -4,33 +4,43 @@ Status: **proposal, to be reviewed**. This is a plan, not a record of what
 exists. Scope and motivation are in [`initial-scope.md`](initial-scope.md) (an
 English translation of the original context document, cited here as
 "§n"). This file says **in what order**, **what has to be decided first**, and
-**how to cut each epic into reviewable PRs**. Phases 0-7 of §11 of the original
+**how to cut the work into commits, epic PRs and milestone PRs**. Phases 0-7 of §11 of the original
 document are kept as the base, with the adjustments justified in
 [§7](#7-adjustments-to-the-starting-document).
 
 ## 1. Rules for splitting into PRs
 
 Taken from how `mirrortest` (`docs/plan.md`) and `bitwise-bus` work, adapted to
-this project.
+this project. There are three levels: a **work item** is one commit, an **epic**
+is one PR, and a **milestone** is one PR to `main`.
 
-- **One PR = one reviewable unit**: roughly ≤ ~400 lines of own code
-  (excluding generated, vendored and data files), one single reason to exist,
-  and **its tests in the same PR**.
-- **Identifier**: `E<epic>.<n>` in the title, e.g. `[E1.2] bridge: SPSC ring buffer`.
-- **Branches and targets**: work PRs target their milestone's integration branch, not `main`, and finishing a milestone is itself a PR to `main`. See [Milestone branches and PRs](#milestone-branches-and-prs).
+- **One work item = one commit.** Items are the `E<epic>.<n>` rows in
+  [§5](#5-per-epic-detail-and-work-items), and the subject carries the
+  identifier, e.g. `[E1.2] bridge: SPSC ring buffer`. Roughly ≤ ~400 lines of
+  own code (excluding generated, vendored and data files), one single reason to
+  exist, **its tests in the same commit**, and it must build and pass its own
+  tests so history stays bisectable.
+- **One epic (or the part of an epic that falls in one milestone) = one PR**,
+  reviewed commit by commit. Open it as a draft with the first commit and mark
+  it ready when all its items are in, so review is incremental. Before marking
+  it ready, check that every commit builds and passes:
+  `git rebase -x 'cmake --build build -j && ctest --test-dir build' <base>`.
+- **Branches and targets**: epic PRs target their milestone's integration
+  branch, not `main`, and finishing a milestone is itself a PR to `main`. See
+  [Milestone branches and PRs](#milestone-branches-and-prs).
 - **Interface before implementation** wherever there are two sides (RT/web,
-  server/logic): the first PR fixes the interface and a *fake*; the second
+  server/logic): the first item fixes the interface and a *fake*; the next
   implements it. That lets epics proceed in parallel without blocking each
   other.
-- **Definition of done (every code PR)**:
+- **Definition of done (every PR; items 1-4 also hold for each commit)**:
   1. `cmake --build` + `ctest` green with GCC **and** Clang, `-Werror`.
-  2. Green with `-fsanitize=address,undefined`; concurrency PRs (E1, E4) also
+  2. Green with `-fsanitize=address,undefined`; concurrency epics (E1, E4) also
      with **TSan**.
   3. ARM cross build and `ctest` under `qemu-user` green (from E0.3).
-  4. Tests for the happy path **and** for the edge cases listed in the PR
+  4. Tests for the happy path **and** for the edge cases listed for the item
      (saturation, out-of-range values, wraparound, malformed input).
   5. If a design decision changes: a new or updated ADR in `docs/adr/`.
-- **RT-side rules** (mandatory review on any PR touching `bridge/`): no
+- **RT-side rules** (mandatory review on any commit touching `bridge/`): no
   `malloc/new`, no mutex shared with the web process, no I/O, no blocking;
   any saturation is handled by dropping or rejecting (§4.2).
 - **Determinism**: no `unordered_*` on any path that affects observable output
@@ -46,7 +56,7 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 | D1 | Project licence | E5.3 | **Apache-2.0**, like `bitwise-bus`, `rewind-mcu`, `bridgefex` and `mirrortest` (already applied in this repo). Consequence: **Mongoose (GPLv2/commercial; check the current licence, as §5 asks) is not compatible** with distributing the binary under Apache-2.0 (GPLv2-only is incompatible with Apache-2.0; GPLv3 is compatible). It could only come in as an opt-in adapter, fetched at build time (never vendored), or under a commercial licence. |
 | D2 | C++ standard | E0.1 | **C++17** for the application, and `bridge/` (contract + SPSC + seqlock) written in **C++11**, so it builds with the oldest toolchain the BSP may ship or can be shared with an RT side written to another standard. Check the BSP's GCC version before fixing this. Reference: `rewind-mcu` pins C++98 for what goes to the MCU; `bitwise-bus` uses C++17 and tests its installed package with a C++11 consumer. |
 | D3 | Test framework | E0.1 | **GoogleTest/gmock** (§10 of the document; gmock makes `IHttpServer` fakes easier), fetched with `FetchContent` pinned by tag + verified commit, as in `mirrortest/cmake/MtDependencies.cmake`. Alternative: vendored doctest (`rewind-mcu`, `bitwise-bus`), no network needed in CI. |
-| D4 | Configuration format | E3.1 | **One format only, not both**: supporting two parsers doubles the test surface and raises precedence questions. Candidates: **TOML** (allows comments, handy for hand-edited profiles; `toml++`, single header, MIT, needs C++17) or **JSON** with `nlohmann/json` (already familiar from `mirrortest`; no comments). YAML is dropped from the list in §6 of the original document: heavier parser and subtler syntax. No preference is set; decide in E3.1 by loading the three profiles with a real parser. The API stays JSON either way; this only concerns the configuration file on the device. |
+| D4 | Configuration format | (closed) | **Decided: JSON**, the most widely known and used format for web configuration, familiar to the intended audience as well as to the author. One format only: no TOML, no YAML (dropped from the list in §6 of the original document). Parsed with `nlohmann/json` (MIT, header-only, C++11), pinned by tag + verified commit. Standard JSON only, so no comments: the keys are documented in the docs, optionally with a JSON Schema as an editor aid, and an unknown key is an error. The API is JSON as well. |
 | D5 | Front end | E8 | Preact/"vanilla" JS versus React/Vite, with a **size budget** (compressed KB) as the criterion. Node only at build/CI time, never on the device (§2). |
 | D6 | SoC / ARM32 vs ARM64 / RT kernel | E7.4, E0.2 | Pending hardware (§12). Meanwhile, primary toolchain **armv7 `arm-linux-gnueabihf`** (the most restrictive case) and aarch64 as secondary. |
 | D7 | RT↔web transport: shm+SPSC vs non-blocking UNIX socket | E1.6 | Shm+SPSC by default; the socket stays as an alternative if the rate is low, **decided after measuring** with the simulator (E1.5). |
@@ -65,7 +75,7 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 | **E5** Server spike | Measurement harness, alternative adapters, ADR | 5 | E2 (E7 for RT latency) | Medium |
 | **E6** Security | Auth, TLS, hardening, audit, fuzzing | 6 | E2, E3 | Medium |
 | **E7** RT validation | cyclictest scripts, load, evaluator, results on hardware | 7 | E1.5 (E7.4 needs hardware) | **High** (depends on hardware) |
-| **E8** Front end | Scaffold, API mock, views, packaging | (in 2 and 4) | E0, D5 | Low |
+| **E8** Front end | Scaffold, API mock, views, packaging | (in 2) | E0, D5 | Low |
 | **E9** BSP packaging | Yocto/Buildroot recipe, image, versioning | (not in the document) | D9, M3 | Low-medium |
 
 ### Dependency graph
@@ -104,51 +114,55 @@ Each milestone has a verifiable "done when".
 
 | Milestone | Name | Done when |
 |---|---|---|
-|  **M0** | Foundations | CI green: GCC and Clang on host, ASan+UBSan, TSan, armv7 build with `ctest` under `qemu-user`. |
-|  **M1** | Bridge proven | SPSC and snapshot pass concurrent stress under TSan with no reports; the RT simulator writes and a separate process reads over shm, with correct drop counters and a bounded, measured cost of `push` on the RT side; the command channel saturates by rejecting, never blocking. |
-|  **M2** | Hello HMI | A browser shows `/api/v1/status` with data from the RT simulator, and the response validates against OpenAPI; on host and under QEMU. |
-|  **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. |
-|  **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. |
-|  **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. |
-|  **M6** | Secure | Auth, limits, hardening and (if D8 requires it) TLS; fuzzing of the request and configuration parsers with no open findings. |
-|  **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** |
+| **M0** | Foundations | CI green: GCC and Clang on host, ASan+UBSan, TSan, armv7 build with `ctest` under `qemu-user`. |
+| **M1** | Bridge proven | SPSC and snapshot pass concurrent stress under TSan with no reports; the RT simulator writes and a separate process reads over shm, with correct drop counters and a bounded, measured cost of `push` on the RT side; the command channel saturates by rejecting, never blocking. |
+| **M2** | Hello HMI | A browser shows `/api/v1/status` with data from the RT simulator, and the response validates against OpenAPI; on host and under QEMU. |
+| **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. |
+| **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. |
+| **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. |
+| **M6** | Secure | Auth, limits, hardening and (if D8 requires it) TLS; fuzzing of the request and configuration parsers with no open findings. |
+| **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** |
 
 Suggested releases: `0.1.0` after M2, `0.2.0` after M5, `1.0.0` only after M7.
 
 ### Milestone branches and PRs
 
-Work on a milestone happens on an integration branch, and finishing the
-milestone is itself a PR to `main`.
+Three levels: **milestone** > **epic PR** > **commit** (one per work item).
 
-- **Milestone branch**: `milestone/m<N>-<slug>`, created from `main` when work on
-  the milestone starts (names in the table below). Keep it short-lived: merge
-  `main` into it whenever `main` moves.
-- **Work PRs** (`E<x>.<n>`) use a branch `m<N>/e<x>-<n>-<slug>`, e.g.
-  `m1/e1-2-spsc-ring-buffer`, and **target the milestone branch, not `main`**.
-  They are reviewed one by one as in [§1](#1-rules-for-splitting-into-prs) and
-  squash-merged, so the milestone branch has one commit per work PR.
-- **Milestone PR**: when the "done when" criterion is met, open one PR from
-  `milestone/m<N>-<slug>` to `main`, titled `[M<N>] <name>`, with the
-  description below. Merge it with a merge commit (not squash), so `main` shows
-  one merge per milestone and keeps the per-PR commits.
-- **PRs outside any milestone** (E9, fixes, documentation) go straight to
-  `main` from a short-lived branch.
+- **Milestone branch**: `milestone/m<N>-<slug>`, created from `main` when work
+  on the milestone starts (names in the table below). Keep it short-lived:
+  merge `main` into it whenever `main` moves.
+- **Milestone PR**: from `milestone/m<N>-<slug>` to `main`, titled
+  `[M<N>] <name>`, with the description below, opened when the "done when"
+  criterion is met. It may be opened earlier as a draft so review happens as
+  commits land. Merge it with a merge commit (not squash, not rebase), so `main`
+  shows one merge per milestone and keeps the item commits.
+- **Single-epic milestones** (M0, M1, M3, M5, M6, M7): the work items are
+  commits made directly on the milestone branch. There is no intermediate PR.
+- **Multi-epic milestones** (M2, M4): each epic is a PR from
+  `m<N>/e<x>-<slug>` into the milestone branch, merged with *rebase and merge*,
+  which keeps the item commits without merge noise (check the repository allows
+  that merge method). An epic that spans two milestones (E3, E7) gets one PR
+  per milestone.
+- **Work outside any milestone** (E9, fixes, documentation) goes straight to
+  `main` from a short-lived branch, one commit per item as well.
 - CI must run on pull requests to any base branch, and on pushes to `main` and
   `milestone/**` (see E0.3).
 
-| Milestone | Branch | Work PRs |
-|---|---|---|
-| M0 | `milestone/m0-foundations` | E0.1-E0.5 |
-| M1 | `milestone/m1-bridge-proven` | E1.1-E1.6 |
-| M2 | `milestone/m2-hello-hmi` | E2.1-E2.7, E3.1-E3.2, E8.1-E8.3 |
-| M3 | `milestone/m3-applicable-profiles` | E3.3-E3.5, E8.5 |
-| M4 | `milestone/m4-server-decided` | E5.1-E5.5, E7.1-E7.3 |
-| M5 | `milestone/m5-live-telemetry` | E4.1-E4.4, E8.4 |
-| M6 | `milestone/m6-secure` | E6.1-E6.5 |
-| M7 | `milestone/m7-rt-validated` | E7.4 |
+| Milestone | Branch | Epic PRs into it | Work items |
+|---|---|---|---|
+| M0 | `milestone/m0-foundations` | none | E0.1-E0.5 |
+| M1 | `milestone/m1-bridge-proven` | none | E1.1-E1.6 |
+| M2 | `milestone/m2-hello-hmi` | `m2/e2-server-api`, `m2/e3-config-profiles`, `m2/e8-frontend` | E2.1-E2.7, E3.1-E3.2, E8.1-E8.4 |
+| M3 | `milestone/m3-applicable-profiles` | none | E3.3-E3.5 |
+| M4 | `milestone/m4-server-decided` | `m4/e5-server-spike`, `m4/e7-rt-harness` | E5.1-E5.5, E7.1-E7.3 |
+| M5 | `milestone/m5-live-telemetry` | none | E4.1-E4.5 |
+| M6 | `milestone/m6-secure` | none | E6.1-E6.5 |
+| M7 | `milestone/m7-rt-validated` | none | E7.4 |
 
-E7.1-E7.3 sit in M4 because the server ADR needs their indicative numbers; they
-only depend on E1.5. E9 belongs to no milestone.
+That is 8 milestone PRs and 5 epic PRs, 13 in total, to reach M7. The 46 work
+items stay visible as commits. E7.1-E7.3 sit in M4 because the server ADR needs
+their indicative numbers; they only depend on E1.5. E9 belongs to no milestone.
 
 Milestone PR description:
 
@@ -159,31 +173,32 @@ One sentence: what this milestone makes true.
 ## Done when
 - [ ] <criterion copied verbatim from the roadmap> - evidence: <CI run URL, measured numbers, demo>
 
-## Work PRs
-- #<n> E<x>.<n> <title>
+## Contents
+Epic PRs, if any: #<n> E<x> <title>
+Work items: E<x>.<n> <title> (<commit>)
 
 ## Decisions and ADRs
 Closed: D<n> (ADR-<nnnn>). Changed: <...>. "None" if none.
 
 ## Deviations from the roadmap
-PRs added, dropped or merged, scope moved, and why. "None" if none.
+Items added, dropped or merged, scope moved, and why. "None" if none.
 
 ## Known limits and follow-ups
 What is not covered, with issue links.
 
 ## Review focus
-The work PRs were reviewed individually. Review here: integration, the
-evidence for each criterion, and the deviations.
+Epic PRs, where there were any, were reviewed individually. Review here:
+integration, the evidence for each criterion, and the deviations.
 ```
 
-## 5. Per-epic detail and proposed PRs
+## 5. Per-epic detail and work items
 
-PRs are listed in merge order within each epic. "Edge cases" is the minimum
-that the tests of that PR must cover.
+Items are listed in merge order within each epic, and each one is one commit.
+"Edge cases" is the minimum that the tests of that item must cover.
 
 ### E0. Foundations (M0)
 
-| PR | Content | Tests / edge cases |
+| Item | Content | Tests / edge cases |
 |---|---|---|
 | E0.1 | Root `CMakeLists.txt`, the directory layout of §9, a minimal `webhmi_core` library, option `WEBHMI_WERROR`, GoogleTest through a pinned and verified `FetchContent`. ADR-0001 (D2, D3). | A trivial test to prove the wiring; builds with GCC and Clang. |
 | E0.2 | Toolchains `cmake/toolchains/arm-linux-gnueabihf.cmake` and `aarch64-linux-gnu.cmake` with `CMAKE_CROSSCOMPILING_EMULATOR` for `qemu-user`. Reuse the one from `bitwise-bus`. | `ctest` of the trivial test under QEMU. |
@@ -195,7 +210,7 @@ that the tests of that PR must cover.
 
 The epic with the highest technical risk; see also the notes in [§7](#7-adjustments-to-the-starting-document).
 
-| PR | Content | Tests / edge cases |
+| Item | Content | Tests / edge cases |
 |---|---|---|
 | E1.1 | **Data contract**: versioned header (magic, version, sizes), fixed-layout POD structs, `static_assert` on size, alignment and `is_always_lock_free` of the atomics used. | `sizeof`/`offsetof` pinned; wrong version/magic rejected; builds on armv7 and aarch64. |
 | E1.2 | **SPSC ring buffer** over caller-provided memory (no shm yet). `try_push`/`try_pop`, power-of-two capacity, free-running counters with a mask, explicit drop with a loss counter, `acquire/release` atomics. | Empty/full, 32-bit wraparound, a push that does not fit leaves the state unchanged, randomised reference model, **concurrent producer/consumer test under TSan**. |
@@ -206,7 +221,7 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 
 ### E2. Server and minimal API (M2)
 
-| PR | Content | Tests / edge cases |
+| Item | Content | Tests / edge cases |
 |---|---|---|
 | E2.1 | `IHttpServer`, `Request`/`Response`/`Handler` types, router and `FakeHttpServer` for tests. | Routes, disallowed methods, unknown route, malformed parameters. |
 | E2.2 | **cpp-httplib** adapter (pinned and verified download), configurable thread pool, timeouts and a cap on body size. | Host integration with a real client; timeout; body too large. |
@@ -216,11 +231,11 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E2.6 | **Middleware** chain (auth as a configurable no-op, limits, audit), so the server does not have to be reopened when E6 arrives. | Execution order, short-circuit. |
 | E2.7 | `webhmid` binary: startup, signals (clean `SIGTERM`), wiring to the real shm from E1.4. | Start/stop; the web side still starts if the RT side is absent. |
 
-### E3. Configuration and profiles (M3)
+### E3. Configuration and profiles (M2, M3)
 
-| PR | Content | Tests / edge cases |
+| Item | Content | Tests / edge cases |
 |---|---|---|
-| E3.1 | Configuration schema + parser + validation (D4), with diagnostics instead of exceptions. Pure core, testable on host. | Missing fields, wrong types, ranges, unknown keys (an error, not ignored). |
+| E3.1 | Configuration model + JSON parsing (`nlohmann/json`, D4) + validation, with diagnostics instead of exceptions; optionally a JSON Schema that documents the file for editors (the C++ validation stays authoritative). Pure core, testable on host. | Missing fields, wrong types, ranges, unknown keys (an error, not ignored), comments and trailing commas rejected (strict JSON). |
 | E3.2 | `dedicated`/`shared`/`minimal` profiles as **data** + merge and override. *Golden* tests. | Each profile loads and validates; partial override; nonexistent profile. |
 | E3.3 | `IOsResources` platform layer (affinity, `nice`, policy/priority, `mlock`, `rlimit`) + fake + Linux implementation. | With the fake, the expected call sequence; in CI, real affinity on the runner. |
 | E3.4 | Apply to the server the limits on connections, WebSockets, body, buffers and timeouts. | Connection N+1 rejected; limits per profile. |
@@ -228,16 +243,17 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 
 ### E4. WebSocket and telemetry (M5)
 
-| PR | Content | Tests / edge cases |
+| Item | Content | Tests / edge cases |
 |---|---|---|
 | E4.1 | WebSocket layer (an `IWsServer` interface or an extension of `IHttpServer`) according to M4. | Handshake, ping/pong, close, fragmented messages. |
 | E4.2 | **Telemetry pump**: consumes the SPSC and fans out to N clients at a limited, configurable rate; *coalescing* to the latest value. | Rate respected; N clients; the pump never blocks the RT side. |
 | E4.3 | **Backpressure**: per-slow-client policy (drop oldest / disconnect) with observable counters. | A client that does not read; a client that drops mid-stream. |
 | E4.4 | Versioned message protocol and JSON schema, with a contract test. | Unknown version; malformed messages. |
+| E4.5 | Front end: live telemetry view (after E4.1), with light tests. | Reconnects after a dropped connection; copes with a paused stream. |
 
 ### E5. Server spike (M4)
 
-| PR | Content |
+| Item | Content |
 |---|---|
 | E5.1 | **Early check (before E4)**: does the chosen adapter support WebSocket in its current version? If not, that is a plan-blocking finding. Capability table. |
 | E5.2 | Reusable measurement harness: the same minimal application behind `IHttpServer`, measuring RAM (RSS), binary size and request latency under `wrk`/`hey`. |
@@ -247,7 +263,7 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 
 ### E6. Security (M6)
 
-| PR | Content | Tests / edge cases |
+| Item | Content | Tests / edge cases |
 |---|---|---|
 | E6.1 | Authentication: a suitable password hash and a session/token with expiry; CSRF, CORS and security headers. | Wrong password, expired token, constant-time comparison. |
 | E6.2 | TLS (OpenSSL or mbedTLS) or proxy termination per D8; certificate management. | Handshake; expired/missing certificate. |
@@ -255,9 +271,9 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E6.4 | Audit of commands sent to the RT side: **non-blocking** logging (it never holds a thread that serves the RT side) with rotation. | A full audit queue does not slow commands down. |
 | E6.5 | Fuzzing (libFuzzer + ASan/UBSan) of the request, config and WS-message parsers. | Seed corpus under `tests/`. |
 
-### E7. RT validation (M7)
+### E7. RT validation (M4, M7)
 
-| PR | Content |
+| Item | Content |
 |---|---|
 | E7.1 | `tests/rt/`: parametrised `cyclictest` scripts (duration, CPUs, deadline), CSV/JSON output and an **evaluator**, with unit tests, that decides pass/fail against a threshold (§7.4). |
 | E7.2 | Load generator: `wrk`/`hey` + an own WebSocket client + a `stress-ng` profile. |
@@ -266,13 +282,12 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 
 ### E8. Front end
 
-| PR | Content |
+| Item | Content |
 |---|---|
 | E8.1 | ADR for the framework and the size budget (D5). |
 | E8.2 | `web/` scaffold, reproducible build with a lockfile, an **API mock server** for development without the device, a CI job. |
 | E8.3 | Status and configuration views, with light tests. |
-| E8.4 | Live telemetry view (after E4.1). |
-| E8.5 | Precompression, and the decision to embed the front end in the binary or serve it from the filesystem. |
+| E8.4 | Precompression, and the decision to embed the front end in the binary or serve it from the filesystem. |
 
 ### E9. BSP packaging (proposed, not in the original document)
 
