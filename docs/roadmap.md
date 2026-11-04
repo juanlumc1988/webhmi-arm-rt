@@ -1,8 +1,8 @@
 # Roadmap: epic map, milestones and PR split
 
 Status: **proposal, to be reviewed**. This is a plan, not a record of what
-exists. Scope and motivation are in [`initial-scope.md`](initial-scope.md) (a
-copy of the original context document, written in Spanish and cited here as
+exists. Scope and motivation are in [`initial-scope.md`](initial-scope.md) (an
+English translation of the original context document, cited here as
 "§n"). This file says **in what order**, **what has to be decided first**, and
 **how to cut each epic into reviewable PRs**. Phases 0-7 of §11 of the original
 document are kept as the base, with the adjustments justified in
@@ -17,6 +17,7 @@ this project.
   (excluding generated, vendored and data files), one single reason to exist,
   and **its tests in the same PR**.
 - **Identifier**: `E<epic>.<n>` in the title, e.g. `[E1.2] bridge: SPSC ring buffer`.
+- **Branches and targets**: work PRs target their milestone's integration branch, not `main`, and finishing a milestone is itself a PR to `main`. See [Milestone branches and PRs](#milestone-branches-and-prs).
 - **Interface before implementation** wherever there are two sides (RT/web,
   server/logic): the first PR fixes the interface and a *fake*; the second
   implements it. That lets epics proceed in parallel without blocking each
@@ -45,7 +46,7 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 | D1 | Project licence | E5.3 | **Apache-2.0**, like `bitwise-bus`, `rewind-mcu`, `bridgefex` and `mirrortest` (already applied in this repo). Consequence: **Mongoose (GPLv2/commercial; check the current licence, as §5 asks) is not compatible** with distributing the binary under Apache-2.0 (GPLv2-only is incompatible with Apache-2.0; GPLv3 is compatible). It could only come in as an opt-in adapter, fetched at build time (never vendored), or under a commercial licence. |
 | D2 | C++ standard | E0.1 | **C++17** for the application, and `bridge/` (contract + SPSC + seqlock) written in **C++11**, so it builds with the oldest toolchain the BSP may ship or can be shared with an RT side written to another standard. Check the BSP's GCC version before fixing this. Reference: `rewind-mcu` pins C++98 for what goes to the MCU; `bitwise-bus` uses C++17 and tests its installed package with a C++11 consumer. |
 | D3 | Test framework | E0.1 | **GoogleTest/gmock** (§10 of the document; gmock makes `IHttpServer` fakes easier), fetched with `FetchContent` pinned by tag + verified commit, as in `mirrortest/cmake/MtDependencies.cmake`. Alternative: vendored doctest (`rewind-mcu`, `bitwise-bus`), no network needed in CI. |
-| D4 | Configuration format | E3.1 | **TOML** (allows comments; `toml++`, single header, MIT) or **JSON** with `nlohmann/json` (already familiar from `mirrortest`; no comments). Decide in E3.1 with a real parser. |
+| D4 | Configuration format | E3.1 | **One format only, not both**: supporting two parsers doubles the test surface and raises precedence questions. Candidates: **TOML** (allows comments, handy for hand-edited profiles; `toml++`, single header, MIT, needs C++17) or **JSON** with `nlohmann/json` (already familiar from `mirrortest`; no comments). YAML is dropped from the list in §6 of the original document: heavier parser and subtler syntax. No preference is set; decide in E3.1 by loading the three profiles with a real parser. The API stays JSON either way; this only concerns the configuration file on the device. |
 | D5 | Front end | E8 | Preact/"vanilla" JS versus React/Vite, with a **size budget** (compressed KB) as the criterion. Node only at build/CI time, never on the device (§2). |
 | D6 | SoC / ARM32 vs ARM64 / RT kernel | E7.4, E0.2 | Pending hardware (§12). Meanwhile, primary toolchain **armv7 `arm-linux-gnueabihf`** (the most restrictive case) and aarch64 as secondary. |
 | D7 | RT↔web transport: shm+SPSC vs non-blocking UNIX socket | E1.6 | Shm+SPSC by default; the socket stays as an alternative if the rate is low, **decided after measuring** with the simulator (E1.5). |
@@ -101,18 +102,79 @@ Linux host, although only E7.4 validates anything).
 
 Each milestone has a verifiable "done when".
 
-| Milestone | Name | Done when | Epics |
-|---|---|---|---|
-| **M0** | Foundations | CI green: GCC and Clang on host, ASan+UBSan, TSan, armv7 build with `ctest` under `qemu-user`. | E0 |
-| **M1** | Bridge proven | SPSC and snapshot pass concurrent stress under TSan with no reports; the RT simulator writes and a separate process reads over shm, with correct drop counters and a bounded, measured cost of `push` on the RT side. | E1.1-E1.5 |
-| **M2** | Hello HMI | A browser shows `/api/v1/status` with data from the RT simulator, and the response validates against OpenAPI; on host and under QEMU. | E2, E3.1-E3.2, E8.2 |
-| **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. | E3 |
-| **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability. | E5 |
-| **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | E4 |
-| **M6** | Secure | Auth, limits, hardening and (if D8 requires it) TLS; fuzzing of the request and configuration parsers with no open findings. | E6 |
-| **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** | E7.4 |
+| Milestone | Name | Done when |
+|---|---|---|
+|  **M0** | Foundations | CI green: GCC and Clang on host, ASan+UBSan, TSan, armv7 build with `ctest` under `qemu-user`. |
+|  **M1** | Bridge proven | SPSC and snapshot pass concurrent stress under TSan with no reports; the RT simulator writes and a separate process reads over shm, with correct drop counters and a bounded, measured cost of `push` on the RT side; the command channel saturates by rejecting, never blocking. |
+|  **M2** | Hello HMI | A browser shows `/api/v1/status` with data from the RT simulator, and the response validates against OpenAPI; on host and under QEMU. |
+|  **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. |
+|  **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. |
+|  **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. |
+|  **M6** | Secure | Auth, limits, hardening and (if D8 requires it) TLS; fuzzing of the request and configuration parsers with no open findings. |
+|  **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** |
 
 Suggested releases: `0.1.0` after M2, `0.2.0` after M5, `1.0.0` only after M7.
+
+### Milestone branches and PRs
+
+Work on a milestone happens on an integration branch, and finishing the
+milestone is itself a PR to `main`.
+
+- **Milestone branch**: `milestone/m<N>-<slug>`, created from `main` when work on
+  the milestone starts (names in the table below). Keep it short-lived: merge
+  `main` into it whenever `main` moves.
+- **Work PRs** (`E<x>.<n>`) use a branch `m<N>/e<x>-<n>-<slug>`, e.g.
+  `m1/e1-2-spsc-ring-buffer`, and **target the milestone branch, not `main`**.
+  They are reviewed one by one as in [§1](#1-rules-for-splitting-into-prs) and
+  squash-merged, so the milestone branch has one commit per work PR.
+- **Milestone PR**: when the "done when" criterion is met, open one PR from
+  `milestone/m<N>-<slug>` to `main`, titled `[M<N>] <name>`, with the
+  description below. Merge it with a merge commit (not squash), so `main` shows
+  one merge per milestone and keeps the per-PR commits.
+- **PRs outside any milestone** (E9, fixes, documentation) go straight to
+  `main` from a short-lived branch.
+- CI must run on pull requests to any base branch, and on pushes to `main` and
+  `milestone/**` (see E0.3).
+
+| Milestone | Branch | Work PRs |
+|---|---|---|
+| M0 | `milestone/m0-foundations` | E0.1-E0.5 |
+| M1 | `milestone/m1-bridge-proven` | E1.1-E1.6 |
+| M2 | `milestone/m2-hello-hmi` | E2.1-E2.7, E3.1-E3.2, E8.1-E8.3 |
+| M3 | `milestone/m3-applicable-profiles` | E3.3-E3.5, E8.5 |
+| M4 | `milestone/m4-server-decided` | E5.1-E5.5, E7.1-E7.3 |
+| M5 | `milestone/m5-live-telemetry` | E4.1-E4.4, E8.4 |
+| M6 | `milestone/m6-secure` | E6.1-E6.5 |
+| M7 | `milestone/m7-rt-validated` | E7.4 |
+
+E7.1-E7.3 sit in M4 because the server ADR needs their indicative numbers; they
+only depend on E1.5. E9 belongs to no milestone.
+
+Milestone PR description:
+
+```markdown
+## Goal
+One sentence: what this milestone makes true.
+
+## Done when
+- [ ] <criterion copied verbatim from the roadmap> - evidence: <CI run URL, measured numbers, demo>
+
+## Work PRs
+- #<n> E<x>.<n> <title>
+
+## Decisions and ADRs
+Closed: D<n> (ADR-<nnnn>). Changed: <...>. "None" if none.
+
+## Deviations from the roadmap
+PRs added, dropped or merged, scope moved, and why. "None" if none.
+
+## Known limits and follow-ups
+What is not covered, with issue links.
+
+## Review focus
+The work PRs were reviewed individually. Review here: integration, the
+evidence for each criterion, and the deviations.
+```
 
 ## 5. Per-epic detail and proposed PRs
 
@@ -125,7 +187,7 @@ that the tests of that PR must cover.
 |---|---|---|
 | E0.1 | Root `CMakeLists.txt`, the directory layout of §9, a minimal `webhmi_core` library, option `WEBHMI_WERROR`, GoogleTest through a pinned and verified `FetchContent`. ADR-0001 (D2, D3). | A trivial test to prove the wiring; builds with GCC and Clang. |
 | E0.2 | Toolchains `cmake/toolchains/arm-linux-gnueabihf.cmake` and `aarch64-linux-gnu.cmake` with `CMAKE_CROSSCOMPILING_EMULATOR` for `qemu-user`. Reuse the one from `bitwise-bus`. | `ctest` of the trivial test under QEMU. |
-| E0.3 | CI on GitHub Actions: GCC/Clang × Debug/RelWithDebInfo matrix, an ASan+UBSan job, a TSan job, an armv7 cross job with `qemu-user`. Start from `bitwise-bus/.github/workflows/ci.yml` (`permissions: contents: read`, `concurrency`). | The jobs themselves. |
+| E0.3 | CI on GitHub Actions: GCC/Clang × Debug/RelWithDebInfo matrix, an ASan+UBSan job, a TSan job, an armv7 cross job with `qemu-user`. Start from `bitwise-bus/.github/workflows/ci.yml` (`permissions: contents: read`, `concurrency`). Triggers: `pull_request` for any base branch, and `push` on `main` and `milestone/**`. | The jobs themselves. |
 | E0.4 | `.clang-format`, `.clang-tidy`, `cppcheck`, a lint job (non-blocking at first, blocking once clean). | Lint clean on the existing code. |
 | E0.5 | `docs/adr/` with a template; a Claude Code `SessionStart` hook (like `bridgefex/.claude/hooks/session-start.sh`) that installs `cmake`, `ninja`, `clang`, `g++-arm-linux-gnueabihf` and `qemu-user`, so cloud sessions can build and test on ARM. | The hook is idempotent and does nothing outside remote sessions. |
 
@@ -181,7 +243,7 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E5.2 | Reusable measurement harness: the same minimal application behind `IHttpServer`, measuring RAM (RSS), binary size and request latency under `wrk`/`hey`. |
 | E5.3 | Mongoose adapter, **opt-in and off by default**, fetched at build time and not vendored (D1). |
 | E5.4 | (Optional) Boost.Beast adapter. |
-| E5.5 | Report + decision ADR; the impact on RT latency is completed with E7. |
+| E5.5 | Report + decision ADR; indicative RT-impact numbers come from the E7.3 dry run, the final ones from E7.4. |
 
 ### E6. Security (M6)
 
@@ -229,8 +291,8 @@ licence inventory (relevant because of D1). To be detailed once D9 is known.
 
 ## 7. Adjustments to the starting document
 
-Technical review of the original document. It was not modified, except for the
-repository name in §13 (which also stopped being coherent once the name gained
+Technical review of the original document. Apart from the translation to
+English, it was not modified, except for the repository name in §13 (which also stopped being coherent once the name gained
 `-rt`).
 
 1. **Order: spike and WebSocket.** The spike (phase 5) comes after WebSocket

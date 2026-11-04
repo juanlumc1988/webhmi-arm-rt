@@ -3,8 +3,8 @@ Embedded web HMI for ARM Linux devices, served by a lightweight C++ server that 
 
 **Status: design phase.** No code yet and no target hardware chosen.
 
-- [`docs/initial-scope.md`](docs/initial-scope.md): original context and scope, kept as written in Spanish (architecture, resource profiles, RT-coexistence requirements, test strategy).
-- [`docs/roadmap.md`](docs/roadmap.md): epics, milestones, open decisions and how each epic is split into pull requests.
+- [`docs/initial-scope.md`](docs/initial-scope.md): original context and scope (architecture, resource profiles, RT-coexistence requirements, test strategy).
+- [`docs/roadmap.md`](docs/roadmap.md): epics, milestones, open decisions, and how work is split into pull requests and milestone branches.
 
 ## License
 

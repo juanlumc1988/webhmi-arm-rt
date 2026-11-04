@@ -1,197 +1,200 @@
-# Interfaz web embebida para dispositivo ARM con convivencia Real-Time
+# Embedded web interface for an ARM device with real-time coexistence
 
-> Documento de contexto para iniciar una sesión de Claude Code en GitHub.
-> Estado: **idea / diseño previo**. No hay hardware definido todavía. Fecha: 2026-11-04.
-> Autor: Juanlu (ingeniero de software embebido, C/C++, ARM, Linux embebido).
+> Context document for starting a Claude Code session on GitHub.
+> Status: **idea / preliminary design**. No hardware defined yet. Date: 2026-11-04.
+> Author: Juanlu (embedded software engineer, C/C++, ARM, embedded Linux).
+> English translation of the original Spanish document. Section numbering is
+> unchanged because the roadmap cites it ("§n"). The only change of content is
+> the repository name in §13.
 
 ---
 
-## 1. Resumen
+## 1. Summary
 
-Un dispositivo ARM con Linux embebido sirve una **interfaz web (HMI)** a cualquier navegador de la red, sin instalar nada en el cliente. El objetivo central y diferencial es que **el servidor web no comprometa los plazos de los procesos de tiempo real** que corren en la misma máquina, y que su consumo de recursos sea **configurable** según haya o no cargas RT.
+An ARM device running embedded Linux serves a **web interface (HMI)** to any browser on the network, with nothing to install on the client. The central, distinguishing goal is that **the web server must not compromise the deadlines of the real-time processes** running on the same machine, and that its resource consumption is **configurable** depending on whether there are RT workloads.
 
-Preferencias de ingeniería: soluciones **conocidas, robustas, concisas y con tests unitarios**. Mejor tecnología probada que innovadora. C++ moderno (C++11/14/17/20) es bienvenido si no compromete la portabilidad al toolchain ARM.
+Engineering preferences: **well-known, robust, concise solutions with unit tests**. Proven technology over innovative technology. Modern C++ (C++11/14/17/20) is welcome as long as it does not compromise portability to the ARM toolchain.
 
-## 2. Aclaración de contexto web (para no arrastrar confusiones)
+## 2. Web context clarification (to avoid carrying confusion along)
 
-- **React**: librería de front end (navegador). **Next.js** es un meta-framework sobre React.
-- **Django**: framework de back end en Python (no front). **FastAPI**: back end Python para APIs, en auge.
-- **Node.js**: runtime de JavaScript fuera del navegador, no un framework. Frameworks sobre Node: Express, Fastify, NestJS.
-- Para este proyecto **no se necesita Node ni Python en el dispositivo**: el back end es C/C++ nativo y el front es estático (HTML/JS compilado), servido desde el propio dispositivo o desde un servidor ligero.
+- **React**: a front-end library (browser). **Next.js** is a meta-framework on top of React.
+- **Django**: a Python back-end framework (not front end). **FastAPI**: a Python back end for APIs, on the rise.
+- **Node.js**: a JavaScript runtime outside the browser, not a framework. Frameworks on top of Node: Express, Fastify, NestJS.
+- For this project **neither Node nor Python is needed on the device**: the back end is native C/C++ and the front end is static (compiled HTML/JS), served from the device itself or from a lightweight server.
 
-## 3. Objetivos y no-objetivos
+## 3. Goals and non-goals
 
-**Objetivos**
-1. Servir un front estático y una API (REST/JSON + WebSocket para telemetría) desde el dispositivo.
-2. Aislar el servidor web del dominio RT: ni jitter ni latencia adicional apreciable en las tareas RT.
-3. **Perfiles de recursos configurables** (ver §6) para adaptarse a la carga RT existente.
-4. Cross-compilación reproducible a ARM (CMake + toolchain file) y tests ejecutables en host y en QEMU.
-5. Seguridad básica razonable (TLS, autenticación, límites).
+**Goals**
+1. Serve a static front end and an API (REST/JSON + WebSocket for telemetry) from the device.
+2. Isolate the web server from the RT domain: no jitter and no appreciable extra latency in RT tasks.
+3. **Configurable resource profiles** (see §6) to adapt to the existing RT load.
+4. Reproducible cross-compilation to ARM (CMake + toolchain file) and tests that run on host and in QEMU.
+5. Reasonable basic security (TLS, authentication, limits).
 
-**No-objetivos (por ahora)**
-- Garantías hard real-time certificables ni uso en funciones de seguridad crítica.
-- Un framework de UI propio. El front es un proyecto web estándar y desacoplado.
-- Exposición directa a internet sin proxy/VPN/firewall.
+**Non-goals (for now)**
+- Certifiable hard real-time guarantees, or use in safety-critical functions.
+- A UI framework of our own. The front end is a standard, decoupled web project.
+- Direct exposure to the internet without a proxy/VPN/firewall.
 
-## 4. Arquitectura propuesta
+## 4. Proposed architecture
 
 ```
-        Navegador (red local)
+        Browser (local network)
                │  HTTPS / WSS
                ▼
-   ┌──────────────────────────┐   cores "housekeeping" (no RT)
-   │  Proceso WEB (SCHED_OTHER)│
-   │  - servidor HTTP/WS       │
-   │  - API REST (JSON)        │
-   │  - front estático         │
+   ┌──────────────────────────┐   "housekeeping" cores (non-RT)
+   │  WEB process (SCHED_OTHER)│
+   │  - HTTP/WS server         │
+   │  - REST API (JSON)        │
+   │  - static front end       │
    └─────────────▲────────────┘
-                 │  IPC desacoplado (ver 4.2)
-   ┌─────────────┴────────────┐   core(s) aislado(s)
-   │  Proceso(s) RT           │
+                 │  decoupled IPC (see 4.2)
+   ┌─────────────┴────────────┐   isolated core(s)
+   │  RT process(es)          │
    │  (SCHED_FIFO/DEADLINE)   │
-   │  - control / adquisición │
+   │  - control / acquisition │
    └──────────────────────────┘
 ```
 
-### 4.1 Decisión clave: **procesos separados**, no hilos en el mismo proceso
-- Permite prioridades, afinidad de CPU, cgroups y límites de memoria **distintos** y vigilar/reiniciar el web sin tocar el RT.
-- Un fallo, fuga o parada del web nunca derriba el lazo de control.
+### 4.1 Key decision: **separate processes**, not threads in the same process
+- Allows **different** priorities, CPU affinity, cgroups and memory limits, and allows monitoring/restarting the web side without touching the RT side.
+- A failure, leak or stop of the web side never brings down the control loop.
 
-### 4.2 Puente RT ↔ Web (el punto más delicado)
-Reglas para el lado RT:
-- **Nunca** bloquear en un mutex compartido con el proceso web; **nunca** `malloc/new` ni I/O de red/disco en el camino RT.
-- Preferir estructuras **lock-free**: ring buffer SPSC en memoria compartida POSIX (`shm_open` + `mmap`) para eventos/telemetría, y **seqlock** o doble buffer para "último valor/snapshot".
-- Comandos web → RT: cola SPSC inversa, con validación y saturación explícita (descartar o rechazar, nunca bloquear).
-- Si en algún punto hay que usar mutex entre prioridades distintas: `PTHREAD_PRIO_INHERIT` y secciones críticas mínimas (evitar inversión de prioridad).
-- Alternativa más simple si la tasa es baja: socket UNIX no bloqueante, con el RT usando `MSG_DONTWAIT` y buffers preasignados. Decidir tras medir.
+### 4.2 RT ↔ Web bridge (the most delicate point)
+Rules for the RT side:
+- **Never** block on a mutex shared with the web process; **never** `malloc/new` or network/disk I/O on the RT path.
+- Prefer **lock-free** structures: an SPSC ring buffer in POSIX shared memory (`shm_open` + `mmap`) for events/telemetry, and a **seqlock** or double buffer for "latest value"/snapshots.
+- Web → RT commands: a reverse SPSC queue, with validation and explicit saturation (drop or reject, never block).
+- If a mutex between different priorities is needed somewhere: `PTHREAD_PRIO_INHERIT` and minimal critical sections (to avoid priority inversion).
+- A simpler alternative if the rate is low: a non-blocking UNIX socket, with the RT side using `MSG_DONTWAIT` and preallocated buffers. Decide after measuring.
 
-Contrato de datos: definir las estructuras compartidas como **POD con layout fijo** (`static_assert` de tamaño/alineamiento, versionado en cabecera) y documentadas.
+Data contract: define the shared structures as **fixed-layout PODs** (`static_assert` on size/alignment, versioned in the header) and document them.
 
-### 4.3 API hacia el navegador
-- **REST/JSON**: configuración, estado, comandos puntuales, versión, health.
-- **WebSocket** (o SSE si solo es unidireccional): telemetría periódica, con tasa **limitada y configurable**.
-- Esquema de la API descrito en **OpenAPI** (o JSON Schema) como fuente de verdad, con tests de contrato.
-- Posible sinergia (idea, no requisito): el generador **Bridgefex** podría emitir esquema JSON/OpenAPI desde los `.h`. Solo explorar si encaja.
+### 4.3 API towards the browser
+- **REST/JSON**: configuration, status, one-off commands, version, health.
+- **WebSocket** (or SSE if only unidirectional): periodic telemetry, with a **limited and configurable** rate.
+- API schema described in **OpenAPI** (or JSON Schema) as the source of truth, with contract tests.
+- Possible synergy (an idea, not a requirement): the **Bridgefex** generator could emit a JSON/OpenAPI schema from the `.h` files. Only explore if it fits.
 
-## 5. Elección del servidor HTTP (a decidir con un spike)
+## 5. HTTP server choice (to be decided with a spike)
 
-| Opción | Modelo | Licencia | Notas |
+| Option | Model | Licence | Notes |
 |---|---|---|---|
-| **cpp-httplib** | Header-only C++11, pool de hilos | MIT | Muy simple. El pool es configurable en compilación (`CPPHTTPLIB_THREAD_POOL_COUNT`) y se puede sustituir por un task queue propio en ejecución. TLS vía OpenSSL. Ojo: los métodos de servir ficheros estáticos no son thread-safe según su README. |
-| **Mongoose** (Cesanta) | C, bucle de eventos **monohilo asíncrono** | GPLv2 / comercial | Huella muy pequeña; encaja bien con "un solo hilo anclado a un core". **Verificar licencia vigente** antes de adoptarlo en producto comercial. |
-| **Boost.Beast / Asio** | C++, asíncrono | BSL | Control fino, más código y dependencias. |
-| **Drogon / Crow** | C++, frameworks completos | MIT / BSD | Más funcionalidades, más huella; evaluar si compensa. |
+| **cpp-httplib** | Header-only C++11, thread pool | MIT | Very simple. The pool is configurable at compile time (`CPPHTTPLIB_THREAD_POOL_COUNT`) and can be replaced by our own task queue at run time. TLS via OpenSSL. Note: the static-file serving methods are not thread-safe according to its README. |
+| **Mongoose** (Cesanta) | C, **single-threaded asynchronous** event loop | GPLv2 / commercial | Very small footprint; fits well with "one thread pinned to one core". **Check the current licence** before adopting it in a commercial product. |
+| **Boost.Beast / Asio** | C++, asynchronous | BSL | Fine control, more code and dependencies. |
+| **Drogon / Crow** | C++, full frameworks | MIT / BSD | More features, more footprint; evaluate whether it pays off. |
 
-Criterio de partida: **servidor monohilo/event-loop (o pool pequeño y configurable) anclado a cores no-RT**. Hacer un spike comparando cpp-httplib vs Mongoose midiendo RAM, tamaño de binario, latencia de petición y, sobre todo, **impacto en latencia RT** (§7).
-La abstracción `IHttpServer` propia debe permitir cambiar de implementación sin tocar la lógica de aplicación (también facilita tests).
+Starting criterion: a **single-threaded/event-loop server (or a small, configurable pool) pinned to non-RT cores**. Run a spike comparing cpp-httplib vs Mongoose, measuring RAM, binary size, request latency and, above all, **impact on RT latency** (§7).
+Our own `IHttpServer` abstraction must allow swapping the implementation without touching the application logic (it also makes testing easier).
 
-## 6. Perfiles de recursos configurables
+## 6. Configurable resource profiles
 
-Idea: un fichero de configuración (YAML/TOML/JSON, validado al arranque) elige un **perfil** y permite sobrescribir parámetros. El mismo binario cubre todos los casos.
+Idea: a configuration file (YAML/TOML/JSON, validated at startup) selects a **profile** and allows overriding parameters. The same binary covers every case.
 
-| Perfil | Cuándo | Qué hace el web |
+| Profile | When | What the web side does |
 |---|---|---|
-| **dedicated** | Sobran cores; el RT está aislado | Pool de hilos mayor; sirve en cores no aislados; telemetría a tasa alta |
-| **shared** (por defecto) | RT presente y recursos medios | 1–2 hilos, `SCHED_OTHER`, `nice` alto, tope de conexiones, tasa WS moderada |
-| **minimal** | RT exigente, CPU/RAM muy justos | 1 hilo (event loop), conexiones máximas muy bajas, tasa WS baja, front precomprimido, sin TLS en el dispositivo si hay proxy aguas arriba |
+| **dedicated** | Cores to spare; RT is isolated | Larger thread pool; serves on non-isolated cores; high telemetry rate |
+| **shared** (default) | RT present and medium resources | 1–2 threads, `SCHED_OTHER`, high `nice`, connection cap, moderate WS rate |
+| **minimal** | Demanding RT, very tight CPU/RAM | 1 thread (event loop), very low maximum connections, low WS rate, precompressed front end, no TLS on the device if there is an upstream proxy |
 
-Parámetros configurables (mínimo): nº de hilos, afinidad de CPU, política/prioridad de planificación, `nice`, nº máximo de conexiones y de WebSockets, tasa de telemetría (Hz), tamaño máximo de petición/cuerpo, tamaño de buffers, timeouts, límite de memoria, nivel de log.
+Configurable parameters (minimum): number of threads, CPU affinity, scheduling policy/priority, `nice`, maximum number of connections and WebSockets, telemetry rate (Hz), maximum request/body size, buffer sizes, timeouts, memory limit, log level.
 
-Los límites **duros** deben aplicarse también desde fuera de la aplicación (defensa en profundidad), p. ej. con systemd/cgroups v2:
+The **hard** limits must also be enforced from outside the application (defence in depth), e.g. with systemd/cgroups v2:
 `CPUAffinity=`, `CPUQuota=`/`cpu.max`, `CPUWeight=`, `MemoryMax=`, `Nice=`, `TasksMax=`, `LimitNOFILE=`.
-Las unidades systemd por perfil se generan o se incluyen en el repo.
+The systemd units per profile are generated or included in the repo.
 
-## 7. Requisitos de plataforma para convivencia RT (investigado)
+## 7. Platform requirements for RT coexistence (researched)
 
-> Las cifras de hardware **no tienen un mínimo universal**: dependen de la carga RT y del plazo exigido. Lo que sigue son principios verificados y criterios de partida a validar con medición en el hardware real.
+> The hardware figures **have no universal minimum**: they depend on the RT load and the required deadline. What follows are verified principles and starting criteria to be validated by measurement on the real hardware.
 
 ### 7.1 Kernel
-- **PREEMPT_RT está integrado en el kernel mainline desde Linux 6.12** (fusionado el 20-sep-2024), inicialmente para **x86, x86_64, RISC-V y ARM64**. Para **ARM de 32 bits** (p. ej. familias i.MX6) no figuraba en esa lista: habrá que verificar si el kernel del BSP/fabricante incluye el parche RT correspondiente.
-- Es una solución de tiempo real **blando pero determinista**, no apta para funciones de seguridad crítica certificables (según las fuentes consultadas). Para esos casos se usa un RTOS/co-procesador aparte.
-- Opciones de config a revisar: `CONFIG_PREEMPT_RT`, `CONFIG_NO_HZ_FULL`, `CONFIG_HIGH_RES_TIMERS`, `CONFIG_CGROUPS`/cpuset, y desactivar lo que añade latencia (depuración pesada, etc.).
+- **PREEMPT_RT has been merged into the mainline kernel since Linux 6.12** (merged on 20 Sep 2024), initially for **x86, x86_64, RISC-V and ARM64**. **32-bit ARM** (e.g. i.MX6 families) was not on that list: it will be necessary to check whether the vendor/BSP kernel includes the corresponding RT patch.
+- It is a **soft but deterministic** real-time solution, not suitable for certifiable safety-critical functions (according to the sources consulted). For those cases a separate RTOS/co-processor is used.
+- Config options to review: `CONFIG_PREEMPT_RT`, `CONFIG_NO_HZ_FULL`, `CONFIG_HIGH_RES_TIMERS`, `CONFIG_CGROUPS`/cpuset, and disabling whatever adds latency (heavy debugging, etc.).
 
-### 7.2 Aislamiento de CPU (documentación del kernel, `cpu-isolation`)
-- Parámetros de arranque de referencia: `nohz_full=<cpus> irqaffinity=<resto> isolcpus=managed_irq,<cpus>`. `nohz_full` requiere `CONFIG_NO_HZ_FULL`, y una CPU `nohz_full` debe ejecutar **una sola tarea** para que sirva.
-- Para el aislamiento de scheduler, la doc recomienda **cpuset isolated partitions de cgroup v2** (reconfigurables en ejecución) frente a `isolcpus=domain`.
-- Mover las IRQ fuera de los cores RT (`irqaffinity`, `/proc/irq/*/smp_affinity`).
-- En el proceso RT: `mlockall(MCL_CURRENT|MCL_FUTURE)`, prefault de pila/heap, sin fallos de página en el camino crítico.
+### 7.2 CPU isolation (kernel documentation, `cpu-isolation`)
+- Reference boot parameters: `nohz_full=<cpus> irqaffinity=<rest> isolcpus=managed_irq,<cpus>`. `nohz_full` requires `CONFIG_NO_HZ_FULL`, and a `nohz_full` CPU must run **a single task** for it to be useful.
+- For scheduler isolation, the documentation recommends **cgroup v2 cpuset isolated partitions** (reconfigurable at run time) over `isolcpus=domain`.
+- Move IRQs off the RT cores (`irqaffinity`, `/proc/irq/*/smp_affinity`).
+- In the RT process: `mlockall(MCL_CURRENT|MCL_FUTURE)`, prefault the stack/heap, no page faults on the critical path.
 
-### 7.3 Criterios de partida de hardware (estimaciones de ingeniería, a validar)
-- **CPU**: ideal **≥2 cores** (uno aislado para RT, otro "housekeeping" para sistema y web). Con 1 core es posible solo con web en prioridad mínima, carga RT ligera y perfil `minimal`; más frágil. Con ≥4 cores hay holgura para perfil `dedicated`.
-- **RAM**: el servidor C/C++ en sí ocupa poco (del orden de cientos de KB a pocos MB); lo que más pesa es **TLS, buffers por conexión y el resto del sistema**. Dimensionar contando conexiones máximas × buffers + TLS, y fijar `MemoryMax`.
-- **Flash**: un front estático minificado y comprimido suele ser pequeño frente al resto de la imagen; el binario del servidor, de KB a pocos MB según opción y TLS.
-- **Red**: preferir Ethernet con IRQ asignable a core no-RT. Cuidado con drivers/Wi-Fi que generen mucho tráfico de IRQ.
-- Considerar **proxy inverso/terminación TLS fuera del dispositivo** si la CPU va muy justa.
+### 7.3 Starting hardware criteria (engineering estimates, to be validated)
+- **CPU**: ideally **≥2 cores** (one isolated for RT, another "housekeeping" for the system and web). With 1 core it is only possible with the web side at minimum priority, a light RT load and the `minimal` profile; more fragile. With ≥4 cores there is room for the `dedicated` profile.
+- **RAM**: the C/C++ server itself takes little (on the order of hundreds of KB to a few MB); what weighs most is **TLS, per-connection buffers and the rest of the system**. Size it by counting maximum connections × buffers + TLS, and set `MemoryMax`.
+- **Flash**: a minified, compressed static front end is usually small compared with the rest of the image; the server binary, from KB to a few MB depending on the option and TLS.
+- **Network**: prefer Ethernet with an IRQ that can be assigned to a non-RT core. Beware of drivers/Wi-Fi that generate a lot of IRQ traffic.
+- Consider a **reverse proxy/TLS termination outside the device** if the CPU is very tight.
 
-### 7.4 Protocolo de validación (aceptación)
-1. Línea base: `cyclictest` (rt-tests) en el sistema sin web → latencia máx. y percentiles.
-2. Con web activo en cada perfil y **bajo carga** (`wrk`/`hey`/script con N clientes + WebSockets abiertos) y estrés de fondo (`stress-ng`).
-3. Criterio: la latencia máxima RT con web **no excede el plazo RT definido** (parametrizable) y el incremento frente a la línea base queda por debajo de un umbral acordado. Ejecutar el tiempo suficiente (horas) para capturar máximos.
-4. Documentar resultados por perfil y hardware en `docs/benchmarks/`.
+### 7.4 Validation protocol (acceptance)
+1. Baseline: `cyclictest` (rt-tests) on the system without the web side → maximum latency and percentiles.
+2. With the web side active in each profile and **under load** (`wrk`/`hey`/a script with N clients + open WebSockets) and background stress (`stress-ng`).
+3. Criterion: the maximum RT latency with the web side **does not exceed the defined RT deadline** (parametrisable) and the increase against the baseline stays below an agreed threshold. Run long enough (hours) to capture maxima.
+4. Document results per profile and hardware in `docs/benchmarks/`.
 
-## 8. Seguridad (mínimos)
-- TLS (OpenSSL o mbedTLS según huella) o terminación en proxy. Certificados gestionables.
-- Autenticación (usuario/contraseña con hash adecuado, o token) y sesión con expiración; CSRF/CORS configurados; cabeceras de seguridad.
-- Límites: tamaño de petición, conexiones por IP, rate limiting básico, timeouts. Validación estricta de toda entrada antes de pasar al lado RT.
-- Principio de mínimo privilegio: proceso web **sin root**, `CAP_*` justas, sandbox con systemd (`ProtectSystem`, `NoNewPrivileges`, etc.).
-- Registro de auditoría de comandos enviados al RT.
+## 8. Security (minimums)
+- TLS (OpenSSL or mbedTLS depending on footprint) or termination at a proxy. Manageable certificates.
+- Authentication (user/password with a suitable hash, or a token) and a session with expiry; CSRF/CORS configured; security headers.
+- Limits: request size, connections per IP, basic rate limiting, timeouts. Strict validation of all input before passing it to the RT side.
+- Principle of least privilege: the web process **without root**, minimal `CAP_*`, sandboxing with systemd (`ProtectSystem`, `NoNewPrivileges`, etc.).
+- Audit log of the commands sent to the RT side.
 
-## 9. Estructura sugerida del repositorio
+## 9. Suggested repository structure
 
 ```
 /
 ├─ CMakeLists.txt, cmake/toolchains/arm-*.cmake
 ├─ include/, src/
-│  ├─ core/        # lógica sin dependencias de plataforma (testeable en host)
-│  ├─ bridge/      # puente RT<->web (SPSC, seqlock, shm)
-│  ├─ http/        # IHttpServer + adaptadores (cpp-httplib, Mongoose...)
-│  ├─ api/         # rutas REST/WS, validación, esquema
-│  └─ config/      # carga/validación de perfiles
-├─ web/            # front estático (build -> dist/), mock de API
-├─ deploy/         # unidades systemd por perfil, cgroups, ejemplos de cmdline
+│  ├─ core/        # platform-independent logic (testable on host)
+│  ├─ bridge/      # RT<->web bridge (SPSC, seqlock, shm)
+│  ├─ http/        # IHttpServer + adapters (cpp-httplib, Mongoose...)
+│  ├─ api/         # REST/WS routes, validation, schema
+│  └─ config/      # profile loading/validation
+├─ web/            # static front end (build -> dist/), API mock
+├─ deploy/         # systemd units per profile, cgroups, cmdline examples
 ├─ tests/          # unit/, integration/, rt/ (cyclictest scripts)
-├─ docs/           # arquitectura, benchmarks, decisiones (ADR)
+├─ docs/           # architecture, benchmarks, decisions (ADR)
 └─ .github/workflows/  # CI
 ```
 
-## 10. Estrategia de tests
-- **Unitarios (GoogleTest)** en host: puente SPSC/seqlock (incluidos tests concurrentes con ThreadSanitizer), validación de config y perfiles, parsing/validación de API, límites y saturación.
-- **Fakes/mocks** para `IHttpServer` y para el lado RT, de modo que la lógica se pruebe sin red ni hardware.
-- **Integración**: servidor real en host contra cliente HTTP/WS; tests de contrato contra OpenAPI.
-- **ARM**: cross-compilación en CI y ejecución de unitarios con `qemu-user` (o `qemu-system` para integración).
-- **Sanitizers** (ASan/UBSan/TSan) en CI host; análisis estático (clang-tidy, cppcheck).
-- **RT** (en hardware real, manual o en banco): scripts de `cyclictest` + carga según §7.4.
+## 10. Test strategy
+- **Unit tests (GoogleTest)** on host: SPSC/seqlock bridge (including concurrent tests with ThreadSanitizer), configuration and profile validation, API parsing/validation, limits and saturation.
+- **Fakes/mocks** for `IHttpServer` and for the RT side, so the logic is tested without network or hardware.
+- **Integration**: real server on host against an HTTP/WS client; contract tests against OpenAPI.
+- **ARM**: cross-compilation in CI and execution of the unit tests with `qemu-user` (or `qemu-system` for integration).
+- **Sanitizers** (ASan/UBSan/TSan) in host CI; static analysis (clang-tidy, cppcheck).
+- **RT** (on real hardware, manual or on a bench): `cyclictest` scripts + load per §7.4.
 
-## 11. Plan por fases (para Claude Code)
-1. **Fase 0 – Esqueleto**: CMake, toolchain ARM, CI, GoogleTest, formato/linters.
-2. **Fase 1 – Puente RT↔Web**: SPSC + seqlock en shm, con tests exhaustivos y TSan. Simulador del lado RT.
-3. **Fase 2 – Servidor + API mínima**: `IHttpServer`, adaptador cpp-httplib, endpoints de estado/config, front mínimo estático.
-4. **Fase 3 – Perfiles y límites**: carga de config, perfiles, unidades systemd/cgroups, límites de conexiones/tasa.
-5. **Fase 4 – WebSocket/telemetría** con tasa limitada y backpressure.
-6. **Fase 5 – Spike comparativo** (cpp-httplib vs Mongoose) con métricas de huella y latencia.
-7. **Fase 6 – Seguridad** (TLS, auth, hardening) y documentación de despliegue.
-8. **Fase 7 – Validación RT** en hardware real y documentación de resultados.
+## 11. Plan by phases (for Claude Code)
+1. **Phase 0 – Skeleton**: CMake, ARM toolchain, CI, GoogleTest, formatting/linters.
+2. **Phase 1 – RT↔Web bridge**: SPSC + seqlock in shm, with exhaustive tests and TSan. RT-side simulator.
+3. **Phase 2 – Server + minimal API**: `IHttpServer`, cpp-httplib adapter, status/config endpoints, minimal static front end.
+4. **Phase 3 – Profiles and limits**: configuration loading, profiles, systemd/cgroups units, connection/rate limits.
+5. **Phase 4 – WebSocket/telemetry** with limited rate and backpressure.
+6. **Phase 5 – Comparative spike** (cpp-httplib vs Mongoose) with footprint and latency metrics.
+7. **Phase 6 – Security** (TLS, auth, hardening) and deployment documentation.
+8. **Phase 7 – RT validation** on real hardware and documentation of the results.
 
-## 12. Decisiones abiertas / preguntas para cuando haya hardware
-- SoC, nº de cores, RAM, flash, y si el kernel del BSP soporta PREEMPT_RT (¿ARM32 o ARM64?).
-- Plazo/jitter máximos exigidos por los procesos RT y su frecuencia.
-- Volumen de telemetría (variables, Hz, nº de clientes simultáneos).
-- ¿Red local aislada o accesible desde otras redes? ¿Proxy/VPN disponible?
-- ¿Licencia del proyecto? (condiciona la elección de Mongoose si el código se distribuye).
-- ¿El front será React/Vite o algo más ligero (HTML + JS vanilla / Preact) para minimizar flash y CPU del cliente?
+## 12. Open decisions / questions for when there is hardware
+- SoC, number of cores, RAM, flash, and whether the BSP kernel supports PREEMPT_RT (ARM32 or ARM64?).
+- Maximum deadline/jitter required by the RT processes and their frequency.
+- Telemetry volume (variables, Hz, number of simultaneous clients).
+- Isolated local network or reachable from other networks? Proxy/VPN available?
+- Project licence? (It conditions the choice of Mongoose if the code is distributed.)
+- Will the front end be React/Vite or something lighter (HTML + vanilla JS / Preact) to minimise flash and client CPU?
 
-## 13. Repositorio
+## 13. Repository
 
-- **Nombre definitivo: `webhmi-arm-rt`** (disponibilidad comprobada por el autor en GitHub). El aspecto RT es el diferencial del proyecto y se refleja en el sufijo `-rt` del nombre, en la descripción y en los topics.
-- **Descripción (EN, ≤350 caracteres):**
+- **Final name: `webhmi-arm-rt`** (availability checked by the author on GitHub). The RT aspect is the project's differentiator and is reflected in the `-rt` suffix of the name, in the description and in the topics.
+- **Description (EN, ≤350 characters):**
   `Embedded web HMI for ARM Linux devices, served by a lightweight C++ server that coexists with real-time workloads. Configurable resource profiles, lock-free RT↔web bridge, PREEMPT_RT-aware, with unit tests and ARM cross-compilation.`
-- **Topics de GitHub (sugeridos):**
+- **GitHub topics (suggested):**
   `embedded`, `embedded-linux`, `arm`, `cpp`, `cpp17`, `hmi`, `web-hmi`, `real-time`, `preempt-rt`, `rtos-alternative`, `webserver`, `websocket`, `rest-api`, `lock-free`, `iot`, `industrial`, `cross-compilation`, `cmake`, `googletest`, `systemd`
-  (máximo 20 en GitHub; en minúsculas y con guiones. Quitar `cpp17` o `rtos-alternative` si se prefiere un conjunto más corto.)
+  (maximum 20 on GitHub; lowercase with hyphens. Drop `cpp17` or `rtos-alternative` for a shorter set.)
 
-## 14. Fuentes consultadas
-- PREEMPT_RT fusionado en Linux 6.12 (x86, x86_64, RISC-V, ARM64): https://www.phoronix.com/news/Linux-6.12-Does-Real-Time
-- Evaluación industrial de PREEMPT_RT (soft RT, no apto para seguridad crítica): https://industrialmonitordirect.com/blogs/knowledgebase/preempt-rt-linux-612-real-time-kernel-industrial-application-guide
-- Documentación del kernel, CPU Isolation (nohz_full, irqaffinity, isolcpus, cpuset aislado, mlock): https://kernelsources.org/source/xref/linux/Documentation/admin-guide/cpu-isolation.rst
-- Mongoose (núcleo monohilo asíncrono, huella reducida): https://git.nexlab.net/esp/mongoose/tree/8927c9d22b3ff9b9bdadabde18b1eb808a4cec16
-- cpp-httplib (header-only, MIT, pool de hilos configurable): https://github.com/omjego/cpp-httplib
+## 14. Sources consulted
+- PREEMPT_RT merged in Linux 6.12 (x86, x86_64, RISC-V, ARM64): https://www.phoronix.com/news/Linux-6.12-Does-Real-Time
+- Industrial evaluation of PREEMPT_RT (soft RT, not suitable for safety-critical): https://industrialmonitordirect.com/blogs/knowledgebase/preempt-rt-linux-612-real-time-kernel-industrial-application-guide
+- Kernel documentation, CPU Isolation (nohz_full, irqaffinity, isolcpus, isolated cpuset, mlock): https://kernelsources.org/source/xref/linux/Documentation/admin-guide/cpu-isolation.rst
+- Mongoose (single-threaded asynchronous core, small footprint): https://git.nexlab.net/esp/mongoose/tree/8927c9d22b3ff9b9bdadabde18b1eb808a4cec16
+- cpp-httplib (header-only, MIT, configurable thread pool): https://github.com/omjego/cpp-httplib
