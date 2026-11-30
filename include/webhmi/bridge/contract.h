@@ -262,8 +262,15 @@ static_assert(offsetof(RegionHeader, reserved) == 80, "RegionHeader layout");
 // Layout and validation
 // ---------------------------------------------------------------------------
 
-constexpr std::uint32_t kMinRingSlots          = 2;
-constexpr std::uint32_t kMaxRingSlots          = 1U << 20;
+constexpr std::uint32_t kMinRingSlots = 2;
+constexpr std::uint32_t kMaxRingSlots = 1U << 20;
+
+// A ring holds a power of two number of slots, so that free-running 32-bit
+// counters can be masked into an index and wrap without a special case.
+constexpr bool valid_ring_slots(std::uint32_t slots) {
+    return slots >= kMinRingSlots && slots <= kMaxRingSlots && (slots & (slots - 1U)) == 0U;
+}
+
 constexpr std::uint32_t kDefaultTelemetrySlots = 1024;
 constexpr std::uint32_t kDefaultCommandSlots   = 64;
 

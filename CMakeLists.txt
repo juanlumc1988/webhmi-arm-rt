@@ -46,7 +46,9 @@ webhmi_configure(webhmi_core 17)
 
 # The RT<->web bridge is shared with the real-time side, so it is C++11
 # (docs/adr/0001) and does not depend on webhmi_core.
-add_library(webhmi_bridge STATIC src/bridge/contract.cpp)
+add_library(webhmi_bridge STATIC
+    src/bridge/contract.cpp
+    src/bridge/cxx11_check.cpp)
 add_library(webhmi::bridge ALIAS webhmi_bridge)
 target_include_directories(webhmi_bridge PUBLIC include)
 webhmi_configure(webhmi_bridge 11)

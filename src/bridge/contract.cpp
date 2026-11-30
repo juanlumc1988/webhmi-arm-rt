@@ -13,14 +13,6 @@ namespace bridge {
 
 namespace {
 
-bool is_power_of_two(std::uint32_t v) {
-    return v != 0 && (v & (v - 1U)) == 0;
-}
-
-bool valid_ring_slots(std::uint32_t slots) {
-    return slots >= kMinRingSlots && slots <= kMaxRingSlots && is_power_of_two(slots);
-}
-
 // What the contract says about each channel, indexed like RegionHeader::channels.
 std::uint32_t payload_size(std::size_t channel) {
     switch (channel) {

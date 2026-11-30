@@ -9,8 +9,8 @@
 #   cert-err58-cpp                       fires on every GoogleTest TEST() registration
 #   misc-non-private-member-variables-in-classes
 #                                        plain-data structs are the point of the bridge contract
-#   modernize-concat-nested-namespaces, modernize-type-traits
-#                                        suggest C++17 syntax (a::b, trait_v), but include/webhmi/bridge
+#   modernize-concat-nested-namespaces, modernize-type-traits, modernize-use-nodiscard
+#                                        suggest C++17 syntax (a::b, trait_v, [[nodiscard]]), but include/webhmi/bridge
 #                                        is C++11 on purpose (docs/adr/0001) and is also analysed
 #                                        through the C++17 tests that include it
 #   modernize-avoid-c-arrays             the shared-memory structs are fixed-layout and the stack
@@ -36,6 +36,7 @@ Checks: >
   -misc-non-private-member-variables-in-classes,
   -modernize-concat-nested-namespaces,
   -modernize-type-traits,
+  -modernize-use-nodiscard,
   -modernize-avoid-c-arrays,
   -performance-enum-size,
   -bugprone-easily-swappable-parameters
