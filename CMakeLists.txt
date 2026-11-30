@@ -60,6 +60,18 @@ if(WEBHMI_RT_LIBRARY)
     target_link_libraries(webhmi_bridge PUBLIC ${WEBHMI_RT_LIBRARY})
 endif()
 
+# The RT-process stand-in: a library, so that tests can drive its loop, and a
+# command that wraps it.
+add_library(webhmi_rt_sim STATIC tools/rt_sim/rt_sim.cpp)
+add_library(webhmi::rt_sim ALIAS webhmi_rt_sim)
+target_include_directories(webhmi_rt_sim PUBLIC tools)
+target_link_libraries(webhmi_rt_sim PUBLIC webhmi::bridge)
+webhmi_configure(webhmi_rt_sim 17)
+
+add_executable(webhmi-rt-sim tools/rt_sim/main.cpp)
+target_link_libraries(webhmi-rt-sim PRIVATE webhmi::rt_sim)
+webhmi_configure(webhmi-rt-sim 17)
+
 if(WEBHMI_BUILD_TESTS)
     enable_testing()
     include(WebhmiDependencies)

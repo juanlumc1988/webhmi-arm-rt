@@ -30,6 +30,14 @@ namespace {
 
 constexpr std::size_t kMaxNameChars = 48;
 
+// MADV_POPULATE_WRITE: Linux 5.14. Older headers do not define it, and older
+// kernels answer EINVAL, which prefault() takes as "do it by touching".
+#ifdef MADV_POPULATE_WRITE
+constexpr int kMadvPopulateWrite = MADV_POPULATE_WRITE;
+#else
+constexpr int kMadvPopulateWrite = 23;
+#endif
+
 // POSIX allows almost anything after the leading slash, and what is allowed
 // differs between systems. Stay with a set that is the same everywhere and
 // cannot be taken for a path.
@@ -179,6 +187,26 @@ bool SharedRegion::open_channels() noexcept {
            SpscRing<Command>::attach(base + m.offset, m.bytes, m.slot_count, &commands_) &&
            Seqlock<Status>::attach(base + s.offset, s.bytes, &status_) &&
            TripleBuffer<Setpoints>::attach(base + p.offset, p.bytes, &setpoints_);
+}
+
+void SharedRegion::prefault(PrefaultMethod method) noexcept {
+    if (base_ == nullptr) {
+        return;
+    }
+    if (method == PrefaultMethod::kAuto && ::madvise(base_, bytes_, kMadvPopulateWrite) == 0) {
+        return;
+    }
+    const long page_size = ::sysconf(_SC_PAGESIZE);
+    const auto stride    = static_cast<std::size_t>(page_size > 0 ? page_size : 4096);
+    auto* bytes          = static_cast<unsigned char*>(base_);
+    for (std::size_t offset = 0; offset < bytes_; offset += stride) {
+        // A write the CPU must perform to a page-aligned word, that changes
+        // nothing: it stores the value it has just read, and if another process
+        // changed the word in between, the exchange fails and stores nothing.
+        auto* word         = reinterpret_cast<std::atomic<std::uint32_t>*>(bytes + offset);
+        std::uint32_t seen = word->load(std::memory_order_relaxed);
+        word->compare_exchange_strong(seen, seen, std::memory_order_relaxed);
+    }
 }
 
 bool SharedRegion::unlink(const char* name) {

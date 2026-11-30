@@ -117,6 +117,22 @@ public:
     Seqlock<Status>& status() noexcept { return status_; }
     TripleBuffer<Setpoints>& setpoints() noexcept { return setpoints_; }
 
+    // Backs every page of the mapping with memory, writable, so that none is
+    // touched for the first time on the real-time path. Without it, the first
+    // push into each fresh page of a ring costs a page fault, tens of
+    // microseconds (section 7.2 of the scope asks for exactly this). It changes
+    // no byte of the region, so it is safe on one that is in use.
+    //
+    // kAuto asks the kernel to do it (madvise MADV_POPULATE_WRITE, Linux 5.14
+    // and later), which touches nothing; if the kernel does not know the advice,
+    // as on an older BSP, it falls back to kTouch. kTouch writes to each page a
+    // word it has just read, with a compare-exchange. It must be a
+    // compare-exchange: an atomic add of zero looks the same but Clang turns it
+    // into a plain load, which maps the page read-only and leaves the first real
+    // write to fault. Call it once, before the loop starts.
+    enum class PrefaultMethod { kAuto, kTouch };
+    void prefault(PrefaultMethod method = PrefaultMethod::kAuto) noexcept;
+
     const RegionHeader& header() const noexcept { return *static_cast<const RegionHeader*>(base_); }
     std::size_t bytes() const noexcept { return bytes_; }
 

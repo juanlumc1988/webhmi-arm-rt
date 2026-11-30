@@ -18,6 +18,10 @@
 #   performance-enum-size                no enum is stored in a shared structure, so a smaller base
 #                                        type would save nothing
 #   bugprone-easily-swappable-parameters heuristic that fires on every (size, count) signature
+#   cert-err33-c                         wants the result of every fprintf checked; the only ones here are
+#                                        diagnostics to stdout/stderr, which there is nothing to do about.
+#                                        The calls whose failure matters (shm_open, mmap, ...) are POSIX, which
+#                                        this check does not cover and the code checks itself
 Checks: >
   -*,
   bugprone-*,
@@ -39,8 +43,16 @@ Checks: >
   -modernize-use-nodiscard,
   -modernize-avoid-c-arrays,
   -performance-enum-size,
-  -bugprone-easily-swappable-parameters
+  -bugprone-easily-swappable-parameters,
+  -cert-err33-c
 WarningsAsErrors: '*'
 # Our own headers. GoogleTest is added as a system include (see
 # cmake/WebhmiDependencies.cmake), which clang-tidy skips by default.
 HeaderFilterRegex: '.*/(include|src|tests)/.*'
+CheckOptions:
+  # POSIX symbols (pid_t, WIFEXITED, rusage, sched_param, TIMER_ABSTIME, ...) are
+  # attributed by the checker to glibc's internal bits/ headers, not to the
+  # public header that is included, so it reports them as missing. Internal
+  # headers are never a header to ask for.
+  - key:   misc-include-cleaner.IgnoreHeaders
+    value: 'bits/.*;sys/.*\\.h'
