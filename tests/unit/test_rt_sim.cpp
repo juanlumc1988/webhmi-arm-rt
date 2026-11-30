@@ -22,6 +22,7 @@
 
 #include <gtest/gtest.h>
 
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/contract.h"
 #include "webhmi/bridge/shm_region.h"
 
@@ -127,9 +128,22 @@ bool exited_with(int wstatus, int code) {
     return WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == code;  // NOLINT(misc-include-cleaner)
 }
 
+// A valid command (a nop) with the given id. Id 0 is not valid.
 Command command_with_id(std::uint32_t id) {
     Command c{};
     c.id = id;
+    return c;
+}
+
+// A command of any shape, written straight into the ring as a damaged or
+// hostile web side could, without going through the sender's validation.
+Command raw_command(std::uint32_t id, std::uint16_t type, std::int64_t argument,
+                    std::uint16_t reserved = 0) {
+    Command c{};
+    c.id       = id;
+    c.type     = type;
+    c.argument = argument;
+    c.reserved = reserved;
     return c;
 }
 
@@ -222,17 +236,17 @@ TEST(RtSimulatorStep, TakesABoundedNumberOfCommandsPerCycle) {
     Pair p;
     RtSimulator sim(&p.rt, Config());
     for (std::uint32_t i = 0; i < 40; ++i) {
-        ASSERT_TRUE(p.web.commands().try_push(command_with_id(i)));
+        ASSERT_TRUE(p.web.commands().try_push(command_with_id(i + 1)));
     }
 
     sim.step(1, 0);
-    EXPECT_EQ(sim.stats().commands_consumed, kMaxCommandsPerCycle);
+    EXPECT_EQ(sim.stats().commands_applied, kMaxCommandsPerCycle);
     sim.step(2, 0);
-    EXPECT_EQ(sim.stats().commands_consumed, 2U * kMaxCommandsPerCycle);
+    EXPECT_EQ(sim.stats().commands_applied, 2U * kMaxCommandsPerCycle);
     sim.step(3, 0);
-    EXPECT_EQ(sim.stats().commands_consumed, 40U) << "the last cycle takes what is left";
+    EXPECT_EQ(sim.stats().commands_applied, 40U) << "the last cycle takes what is left";
     sim.step(4, 0);
-    EXPECT_EQ(sim.stats().commands_consumed, 40U);
+    EXPECT_EQ(sim.stats().commands_applied, 40U);
 
     Status status{};
     ASSERT_TRUE(p.web.status().try_read(&status));
@@ -304,6 +318,97 @@ TEST(RtSimulatorStep, MeasuresWhatItsCallsCost) {
     EXPECT_EQ(sim2.stats().status_publish.count(), 100U);
 }
 
+TEST(RtSimulatorStep, AppliesAModeChangeAndReportsItInTheStatus) {
+    Pair p;
+    RtSimulator sim(&p.rt, Config());
+    CommandSender sender(&p.web.commands());
+
+    sim.step(1, 0);
+    Status status{};
+    ASSERT_TRUE(p.web.status().try_read(&status));
+    EXPECT_EQ(status.mode, 0U);
+
+    ASSERT_EQ(sender.send(CommandType::kSetMode, 2), SendResult::kQueued);
+    sim.step(2, 0);
+    ASSERT_TRUE(p.web.status().try_read(&status));
+    EXPECT_EQ(status.mode, 2U);
+    EXPECT_EQ(status.commands_applied, 1U);
+    EXPECT_EQ(status.commands_rejected, 0U);
+
+    ASSERT_EQ(sender.send(CommandType::kSetMode, 3), SendResult::kQueued);
+    ASSERT_EQ(sender.send(CommandType::kSetMode, 1), SendResult::kQueued);
+    sim.step(3, 0);
+    ASSERT_TRUE(p.web.status().try_read(&status));
+    EXPECT_EQ(status.mode, 1U) << "commands are applied in the order they were sent";
+}
+
+TEST(RtSimulatorStep, ResetCountersStartsTheWorstCaseFiguresAgainFromZero) {
+    Pair p;
+    Config config;
+    config.period_us = 1000;
+    RtSimulator sim(&p.rt, config);
+    CommandSender sender(&p.web.commands());
+
+    sim.step(1, 5000000);  // a missed period and a bad worst case
+    EXPECT_EQ(sim.stats().overruns, 1U);
+    EXPECT_EQ(sim.stats().worst_lateness_ns, 5000000U);
+
+    ASSERT_EQ(sender.send(CommandType::kResetCounters, 0), SendResult::kQueued);
+    sim.step(2, 10);
+    EXPECT_EQ(sim.stats().overruns, 0U);
+    EXPECT_EQ(sim.stats().worst_lateness_ns, 0U)
+        << "the reset is applied after this cycle's lateness was taken, so it clears that too";
+    Status status{};
+    ASSERT_TRUE(p.web.status().try_read(&status));
+    EXPECT_EQ(status.worst_lateness_ns, 0U);
+
+    sim.step(3, 7);  // and the figures measure again from here
+    EXPECT_EQ(sim.stats().worst_lateness_ns, 7U);
+}
+
+// What arrives through shared memory is not trusted because the other side was
+// meant to have checked it: these never went through a CommandSender.
+TEST(RtSimulatorStep, EntriesThatFailItsOwnValidationNeverReachTheLoopAndAreCounted) {
+    Pair p;
+    RtSimulator sim(&p.rt, Config());
+
+    const Command hostile[] = {
+        raw_command(0, 0, 0),     // id 0
+        raw_command(5, 99, 0),    // unknown type
+        raw_command(6, 1, 77),    // mode out of range
+        raw_command(7, 1, -1),    // negative mode
+        raw_command(8, 0, 3),     // a nop with an argument
+        raw_command(9, 0, 0, 1),  // reserved field in use
+    };
+    for (const Command& c : hostile) {
+        ASSERT_TRUE(p.web.commands().try_push(c));
+    }
+    ASSERT_TRUE(p.web.commands().try_push(raw_command(10, 1, 3)));  // a good one among them
+
+    sim.step(1, 0);
+    EXPECT_EQ(sim.stats().commands_rejected, 6U);
+    EXPECT_EQ(sim.stats().commands_applied, 1U);
+
+    Status status{};
+    ASSERT_TRUE(p.web.status().try_read(&status));
+    EXPECT_EQ(status.mode, 3U) << "only the valid command changed anything";
+    EXPECT_EQ(status.commands_rejected, 6U);
+    EXPECT_EQ(status.commands_applied, 1U);
+}
+
+TEST(RtSimulatorStep, AFloodOfInvalidCommandsDoesNotLengthenACycle) {
+    Pair p;
+    RtSimulator sim(&p.rt, Config());
+    for (int i = 0; i < 60; ++i) {
+        ASSERT_TRUE(p.web.commands().try_push(raw_command(0, 99, 0)));
+    }
+    sim.step(1, 0);
+    EXPECT_EQ(sim.stats().commands_rejected, kMaxCommandsPerCycle)
+        << "rejected entries count against the same per-cycle bound as valid ones";
+    sim.step(2, 0);
+    EXPECT_EQ(sim.stats().commands_rejected, 2U * kMaxCommandsPerCycle);
+}
+
 // The rule that matters most for a real RT loop. Setting up (the region, the
 // first cycles) may allocate; the cycles after that must not.
 TEST(RtSimulatorStep, TheSteadyStateLoopAllocatesNothing) {
@@ -317,7 +422,7 @@ TEST(RtSimulatorStep, TheSteadyStateLoopAllocatesNothing) {
     }
     // Work for the loop to do, queued before counting starts.
     for (std::uint32_t i = 0; i < 40; ++i) {
-        ASSERT_TRUE(p.web.commands().try_push(command_with_id(i)));
+        ASSERT_TRUE(p.web.commands().try_push(command_with_id(i + 1)));
     }
     p.web.setpoints().publish(Setpoints());
 
@@ -331,7 +436,7 @@ TEST(RtSimulatorStep, TheSteadyStateLoopAllocatesNothing) {
     }
     EXPECT_EQ(allocations, 0U) << "the loop allocated";
     EXPECT_EQ(sim.stats().cycles, 5010U);
-    EXPECT_EQ(sim.stats().commands_consumed, 40U) << "and it did real work while counted";
+    EXPECT_EQ(sim.stats().commands_applied, 40U) << "and it did real work while counted";
 }
 
 // The counter has to be able to see an allocation, or the test above proves

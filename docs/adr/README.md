@@ -11,3 +11,4 @@ roadmap's "Decisions and ADRs" section of the milestone PR lists it.
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-cpp-standard-and-test-framework.md) | C++ standard and test framework | accepted |
+| [0002](0002-rt-web-transport.md) | RT <-> web transport: shared-memory rings | accepted |

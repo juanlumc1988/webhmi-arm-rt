@@ -21,6 +21,7 @@ endif()
 
 add_executable(webhmi_unit_tests
     unit/test_bridge_contract.cpp
+    unit/test_command_channel.cpp
     unit/test_latency_stats.cpp
     unit/test_platform.cpp
     unit/test_rt_sim.cpp
@@ -68,3 +69,7 @@ add_test(NAME rt_sim_cli_rejects_a_bad_region_name
          COMMAND webhmi-rt-sim --name no-slash --duration-ms 10)
 set_tests_properties(rt_sim_cli_rejects_a_bad_region_name PROPERTIES
     PASS_REGULAR_EXPRESSION "cannot open region 'no-slash': bad region name")
+
+add_test(NAME bench_transport_smoke COMMAND webhmi-bench-transport --ops 3000)
+set_tests_properties(bench_transport_smoke PROPERTIES
+    PASS_REGULAR_EXPRESSION "shm ring +consumer draining +accepted.*unix socket +consumer stalled +refused")

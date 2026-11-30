@@ -44,12 +44,15 @@ target_include_directories(webhmi_core PUBLIC include)
 target_compile_definitions(webhmi_core PRIVATE WEBHMI_VERSION_STRING="${PROJECT_VERSION}")
 webhmi_configure(webhmi_core 17)
 
+find_package(Threads REQUIRED)
+
 # The RT<->web bridge is shared with the real-time side, so it is C++11
 # (docs/adr/0001) and does not depend on webhmi_core.
 add_library(webhmi_bridge STATIC
     src/bridge/contract.cpp
     src/bridge/cxx11_check.cpp
-    src/bridge/shm_region.cpp)
+    src/bridge/shm_region.cpp
+    src/bridge/command_channel.cpp)
 add_library(webhmi::bridge ALIAS webhmi_bridge)
 target_include_directories(webhmi_bridge PUBLIC include)
 webhmi_configure(webhmi_bridge 11)
@@ -71,6 +74,13 @@ webhmi_configure(webhmi_rt_sim 17)
 add_executable(webhmi-rt-sim tools/rt_sim/main.cpp)
 target_link_libraries(webhmi-rt-sim PRIVATE webhmi::rt_sim)
 webhmi_configure(webhmi-rt-sim 17)
+
+# What the two transports considered for the RT<->web link cost the RT side
+# (docs/adr/0002). A tool, run by hand; the tests only smoke-test it.
+add_executable(webhmi-bench-transport tools/bench_transport/bench_transport.cpp)
+target_include_directories(webhmi-bench-transport PRIVATE tools)
+target_link_libraries(webhmi-bench-transport PRIVATE webhmi::bridge Threads::Threads)
+webhmi_configure(webhmi-bench-transport 17)
 
 if(WEBHMI_BUILD_TESTS)
     enable_testing()

@@ -9,10 +9,11 @@
 //   * a loop with a fixed period, woken by an absolute-time sleep so that it
 //     does not drift, and which after a late wake-up carries on from now
 //     instead of running a burst of cycles to catch up;
-//   * a fixed amount of work per cycle: at most kMaxCommandsPerCycle commands
-//     are taken, however many are waiting;
+//   * a fixed amount of work per cycle: at most kMaxCommandsPerCycle command
+//     entries are taken, valid or not, however many are waiting;
 //   * no allocation, no I/O and no lock in the loop. It talks to the web side
 //     only through the bridge channels, none of which can block it;
+//   * every command is validated again on this side, whatever the sender did;
 //   * it measures what its own calls into the bridge cost, which is the number
 //     that matters to a real RT task deciding whether it can afford the bridge.
 //
@@ -29,6 +30,8 @@
 #include <cstdio>
 
 #include "rt_sim/latency_stats.h"
+#include "webhmi/bridge/clock.h"
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/contract.h"
 #include "webhmi/bridge/shm_region.h"
 
@@ -36,6 +39,8 @@ namespace webhmi {
 namespace rt_sim {
 
 constexpr std::uint32_t kMaxCommandsPerCycle = 16;
+
+using bridge::monotonic_ns;
 
 struct Config {
     std::uint32_t period_us       = 1000;  // loop period
@@ -49,7 +54,8 @@ struct Stats {
     std::uint64_t worst_lateness_ns  = 0;
     std::uint64_t telemetry_accepted = 0;
     std::uint64_t telemetry_rejected = 0;  // the ring was full
-    std::uint64_t commands_consumed  = 0;
+    std::uint64_t commands_applied   = 0;  // valid commands taken and acted on
+    std::uint64_t commands_rejected  = 0;  // entries that failed this side's own validation
     std::uint64_t setpoint_updates   = 0;
     std::uint64_t minor_faults       = 0;  // page faults taken by the whole run() call
     std::uint64_t timer_overhead_ns =
@@ -57,8 +63,6 @@ struct Stats {
     LatencyStats ring_push;       // cost of try_push on the telemetry ring
     LatencyStats status_publish;  // cost of publishing the status snapshot
 };
-
-std::uint64_t monotonic_ns() noexcept;
 
 class RtSimulator {
 public:
@@ -80,10 +84,15 @@ public:
     const bridge::Setpoints& setpoints() const noexcept { return region_->setpoints().latest(); }
 
 private:
+    // Acts on a command that has passed validation.
+    void apply(const bridge::Command& command) noexcept;
+
     bridge::SharedRegion* region_;
+    bridge::CommandReceiver receiver_;
     Config config_;
     Stats stats_;
     std::uint32_t event_sequence_ = 0;
+    std::uint32_t mode_           = 0;
 };
 
 // Writes the human-readable summary of a run.

@@ -8,6 +8,8 @@
 // translation unit a C++14 or C++17 construct could creep in unnoticed. Every
 // bridge header with a template gets an explicit instantiation here.
 
+#include "webhmi/bridge/clock.h"            // IWYU pragma: keep
+#include "webhmi/bridge/command_channel.h"  // IWYU pragma: keep
 #include "webhmi/bridge/contract.h"
 #include "webhmi/bridge/seqlock.h"
 #include "webhmi/bridge/spsc_ring.h"

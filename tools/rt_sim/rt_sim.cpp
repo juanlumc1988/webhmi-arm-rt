@@ -7,7 +7,7 @@
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
-#include <time.h>  // NOLINT(modernize-deprecated-headers): clock_nanosleep and CLOCK_MONOTONIC are POSIX, not in <ctime>
+#include <time.h>  // NOLINT(modernize-deprecated-headers): clock_nanosleep is POSIX, not in <ctime>
 
 #include <algorithm>
 #include <atomic>
@@ -16,18 +16,12 @@
 #include <cstdio>
 
 #include "rt_sim/latency_stats.h"
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/contract.h"
 #include "webhmi/bridge/shm_region.h"
 
 namespace webhmi {
 namespace rt_sim {
-
-std::uint64_t monotonic_ns() noexcept {
-    struct timespec ts;
-    ::clock_gettime(CLOCK_MONOTONIC, &ts);  // NOLINT(misc-include-cleaner): from <time.h>
-    return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ULL +
-           static_cast<std::uint64_t>(ts.tv_nsec);
-}
 
 namespace {
 
@@ -54,12 +48,28 @@ std::uint64_t minor_faults_so_far() noexcept {
 }  // namespace
 
 RtSimulator::RtSimulator(bridge::SharedRegion* region, const Config& config) noexcept
-    : region_(region), config_(config) {
+    : region_(region), receiver_(&region->commands()), config_(config) {
     stats_.timer_overhead_ns = measure_timer_overhead();
     // Zero would divide by zero below; "every 0 cycles" has no other sensible reading.
     config_.telemetry_every = std::max<std::uint32_t>(config_.telemetry_every, 1);
     config_.signals         = std::max<std::uint32_t>(config_.signals, 1);
     config_.period_us       = std::max<std::uint32_t>(config_.period_us, 1);
+}
+
+void RtSimulator::apply(const bridge::Command& command) noexcept {
+    switch (static_cast<bridge::CommandType>(command.type)) {
+    case bridge::CommandType::kSetMode:
+        mode_ = static_cast<std::uint32_t>(command.argument);
+        break;
+    case bridge::CommandType::kResetCounters:
+        stats_.worst_lateness_ns  = 0;
+        stats_.overruns           = 0;
+        stats_.telemetry_rejected = 0;
+        break;
+    case bridge::CommandType::kNop:
+        break;
+    }
+    ++stats_.commands_applied;
 }
 
 void RtSimulator::step(std::uint64_t now_ns, std::uint64_t lateness_ns) noexcept {
@@ -76,14 +86,21 @@ void RtSimulator::step(std::uint64_t now_ns, std::uint64_t lateness_ns) noexcept
         ++stats_.setpoint_updates;
     }
 
-    // Web -> RT. Commands, a bounded number per cycle: a flood on the web side
-    // must not make this cycle longer. What is not taken now waits in the ring.
+    // Web -> RT. Commands, a bounded number per cycle: a flood on the web side,
+    // valid or not, must not make this cycle longer. Each poll takes exactly one
+    // entry; what is not taken now waits in the ring. The receiver checks every
+    // command again, whatever the sender did.
     bridge::Command command;
     for (std::uint32_t i = 0; i < kMaxCommandsPerCycle; ++i) {
-        if (!region_->commands().try_pop(&command)) {
+        const bridge::PollResult polled = receiver_.poll(&command);
+        if (polled == bridge::PollResult::kEmpty) {
             break;
         }
-        ++stats_.commands_consumed;
+        if (polled == bridge::PollResult::kRejected) {
+            ++stats_.commands_rejected;
+        } else {
+            apply(command);
+        }
     }
 
     // RT -> web. Telemetry. A full ring costs a counter, never time.
@@ -110,10 +127,10 @@ void RtSimulator::step(std::uint64_t now_ns, std::uint64_t lateness_ns) noexcept
     status.timestamp_ns        = now_ns;
     status.cycle_count         = stats_.cycles;
     status.worst_lateness_ns   = stats_.worst_lateness_ns;
-    status.mode                = 0;
+    status.mode                = mode_;
     status.flags               = 0;
-    status.commands_applied    = static_cast<std::uint32_t>(stats_.commands_consumed);
-    status.commands_rejected   = 0;
+    status.commands_applied    = static_cast<std::uint32_t>(stats_.commands_applied);
+    status.commands_rejected   = static_cast<std::uint32_t>(stats_.commands_rejected);
     const std::uint64_t before = monotonic_ns();
     region_->status().publish(status);
     stats_.status_publish.record(monotonic_ns() - before);
@@ -179,8 +196,9 @@ void print_report(std::FILE* out, const Config& config, const Stats& stats,
                  static_cast<unsigned long long>(stats.telemetry_accepted),
                  static_cast<unsigned long long>(stats.telemetry_rejected), ring_high_water,
                  ring_capacity);
-    std::fprintf(out, "commands consumed: %llu, setpoint updates: %llu\n",
-                 static_cast<unsigned long long>(stats.commands_consumed),
+    std::fprintf(out, "commands: %llu applied, %llu rejected; setpoint updates: %llu\n",
+                 static_cast<unsigned long long>(stats.commands_applied),
+                 static_cast<unsigned long long>(stats.commands_rejected),
                  static_cast<unsigned long long>(stats.setpoint_updates));
     std::fprintf(out, "minor page faults during the run: %llu\n",
                  static_cast<unsigned long long>(stats.minor_faults));
