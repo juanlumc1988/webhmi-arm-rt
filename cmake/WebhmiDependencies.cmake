@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+# real-time workloads.
+#
+# Third-party dependencies, fetched at configure time and pinned twice: by tag
+# (so the clone can be shallow and fast) and by commit (so a tag that moved
+# upstream fails the configure instead of silently changing the build).
+#
+# Why git and not release tarballs: GitHub's /archive/ tarballs are not
+# byte-stable across their history and are blocked outright by some egress
+# proxies, while a shallow git clone of a tag works anywhere git does.
+#
+# Offline or air-gapped builds: point FetchContent at a local copy, e.g.
+#   -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/mirror/googletest
+# A git checkout given that way is still verified against the pinned commit;
+# a plain directory is used as-is and the configure log says so.
+# -DWEBHMI_SKIP_DEPENDENCY_VERIFY=ON disables the check entirely -- for trying
+# a newer version on purpose, never for a release build.
+#
+# Licences, all compatible with Apache-2.0:
+#   GoogleTest   BSD-3-Clause
+
+include(FetchContent)
+
+option(WEBHMI_SKIP_DEPENDENCY_VERIFY
+       "Do not check fetched dependencies against their pinned commits" OFF)
+
+find_package(Git REQUIRED)
+
+# webhmi_declare(<name> <repository> <tag> <commit> [extra FetchContent args...])
+function(webhmi_declare name repository tag commit)
+    FetchContent_Declare(${name}
+        GIT_REPOSITORY ${repository}
+        GIT_TAG        ${tag}
+        GIT_SHALLOW    TRUE
+        GIT_PROGRESS   FALSE
+        ${ARGN})
+    set_property(GLOBAL PROPERTY WEBHMI_PINNED_COMMIT_${name} ${commit})
+    set_property(GLOBAL PROPERTY WEBHMI_PINNED_TAG_${name} ${tag})
+endfunction()
+
+# Must run after FetchContent_MakeAvailable(<name>).
+function(webhmi_verify name)
+    if(WEBHMI_SKIP_DEPENDENCY_VERIFY)
+        return()
+    endif()
+    get_property(expected GLOBAL PROPERTY WEBHMI_PINNED_COMMIT_${name})
+    get_property(tag GLOBAL PROPERTY WEBHMI_PINNED_TAG_${name})
+    string(TOLOWER ${name} lname)
+    set(dir "${${lname}_SOURCE_DIR}")
+    if(NOT EXISTS "${dir}/.git")
+        message(STATUS "webhmi: ${name} taken from ${dir} as-is (not a git checkout, commit not verified)")
+        return()
+    endif()
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+        WORKING_DIRECTORY "${dir}"
+        OUTPUT_VARIABLE actual
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0 OR NOT actual STREQUAL expected)
+        message(FATAL_ERROR
+            "webhmi: ${name} at ${dir} is commit '${actual}', but ${tag} is pinned to ${expected}.\n"
+            "Either the upstream tag moved or a different checkout was supplied. "
+            "Re-pin deliberately in cmake/WebhmiDependencies.cmake, or pass "
+            "-DWEBHMI_SKIP_DEPENDENCY_VERIFY=ON to accept it for this build tree.")
+    endif()
+endfunction()
+
+# Re-export a target's include directories as system ones, so -Werror on our
+# code never trips over a warning in somebody else's header. (FetchContent has
+# a SYSTEM keyword only from CMake 3.25.)
+function(webhmi_as_system target)
+    get_target_property(aliased ${target} ALIASED_TARGET)
+    if(aliased)
+        set(target ${aliased})
+    endif()
+    get_target_property(dirs ${target} INTERFACE_INCLUDE_DIRECTORIES)
+    if(dirs)
+        set_target_properties(${target} PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${dirs}")
+    endif()
+endfunction()
+
+# ---------------------------------------------------------------------------
+# Pins. Changing one is a reviewed change: bump tag and commit together.
+# ---------------------------------------------------------------------------
+
+# 1.17 is the first line that requires C++17, which is what the application and
+# its tests are built with (docs/adr/0001).
+webhmi_declare(googletest
+    https://github.com/google/googletest.git
+    v1.17.0 52eb8108c5bdec04579160ae17225d66034bd723)
+
+# ---- GoogleTest + GoogleMock ------------------------------------------------
+
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+set(BUILD_GMOCK   ON  CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(googletest)
+webhmi_verify(googletest)
+foreach(t gtest gtest_main gmock gmock_main)
+    webhmi_as_system(${t})
+endforeach()
