@@ -1,10 +1,25 @@
 # webhmi-arm-rt
 Embedded web HMI for ARM Linux devices, served by a lightweight C++ server that coexists with real-time workloads. Configurable resource profiles, lock-free RT↔web bridge, PREEMPT_RT-aware, with unit tests and ARM cross-compilation.
 
-**Status: design phase.** No code yet and no target hardware chosen.
+**Status: early.** The RT↔web bridge exists and is tested; there is no web server yet
+and no target hardware chosen.
 
 - [`docs/initial-scope.md`](docs/initial-scope.md): original context and scope (architecture, resource profiles, RT-coexistence requirements, test strategy).
 - [`docs/roadmap.md`](docs/roadmap.md): epics, milestones, open decisions, and how work is split into pull requests and milestone branches.
+
+## What exists
+
+- **The bridge** (`include/webhmi/bridge/`, C++11): the data contract and a
+  versioned shared-memory region; a wait-free SPSC ring for events, a seqlock
+  and a triple buffer for latest-value data; and a command channel that
+  validates on both sides. See [docs/adr/0002](docs/adr/0002-rt-web-transport.md)
+  for why shared memory and not a socket.
+- **`webhmi-rt-sim`** (`tools/rt_sim/`): stands in for the real-time process,
+  following the same rules (fixed work per cycle, no allocation, bounded
+  command intake) and reporting what its own calls into the bridge cost.
+  `webhmi-rt-sim --help`.
+- **`webhmi-bench-transport`** (`tools/bench_transport/`): the measurement behind
+  ADR-0002.
 
 ## Building
 
