@@ -1,0 +1,13 @@
+# Architecture decision records
+
+One short file per decision that shapes the code and would be expensive to
+reverse. Copy [`template.md`](template.md), number it with the next free
+`NNNN`, and keep the title specific. A decision is never edited away: a later one
+supersedes it and both stay, with the status of the old one updated.
+
+An ADR belongs in the same milestone branch as the change it justifies, and the
+roadmap's "Decisions and ADRs" section of the milestone PR lists it.
+
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-cpp-standard-and-test-framework.md) | C++ standard and test framework | accepted |
