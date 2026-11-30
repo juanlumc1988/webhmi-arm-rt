@@ -1,0 +1,31 @@
+---
+# Blocking from the start: the code base is small and clean, and a lint that is
+# allowed to warn is a lint nobody reads.
+#
+# Disabled checks, and why:
+#   modernize-use-trailing-return-type   style preference, not a defect
+#   readability-identifier-length        short names (i, p, v) are fine in short scopes
+#   readability-magic-numbers            noisy in tests and in protocol/limit tables
+#   cert-err58-cpp                       fires on every GoogleTest TEST() registration
+#   misc-non-private-member-variables-in-classes
+#                                        plain-data structs are the point of the bridge contract
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  misc-*,
+  modernize-*,
+  performance-*,
+  portability-*,
+  readability-*,
+  -modernize-use-trailing-return-type,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -cert-err58-cpp,
+  -misc-non-private-member-variables-in-classes
+WarningsAsErrors: '*'
+# Our own headers. GoogleTest is added as a system include (see
+# cmake/WebhmiDependencies.cmake), which clang-tidy skips by default.
+HeaderFilterRegex: '.*/(include|src|tests)/.*'

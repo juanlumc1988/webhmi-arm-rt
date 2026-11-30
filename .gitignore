@@ -153,3 +153,7 @@ stress-ng-*.log
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---- Claude Code ----
+# Personal overrides; the shared .claude/settings.json IS tracked.
+.claude/settings.local.json

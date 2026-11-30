@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+# real-time workloads.
+
+cmake_minimum_required(VERSION 3.20)
+project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
+
+option(WEBHMI_BUILD_TESTS "Build the unit tests" ON)
+option(WEBHMI_WERROR      "Treat warnings as errors" OFF)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+# A single-config generator with no build type would build with no
+# optimisation and no debug info at all, which is never what anyone wants.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
+# Warnings apply to our own targets only. Third-party code is added with its
+# include directories marked SYSTEM, and gets none of these flags.
+set(WEBHMI_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+if(WEBHMI_WERROR)
+    list(APPEND WEBHMI_WARNINGS -Werror)
+endif()
+
+# webhmi_configure(<target> <cxx-standard>)
+#
+# The standard is a per-target decision (docs/adr/0001): the application is
+# C++17, while the RT-facing bridge headers will be C++11 so that they build
+# with the oldest toolchain a BSP may ship.
+function(webhmi_configure target std)
+    set_target_properties(${target} PROPERTIES
+        CXX_STANDARD          ${std}
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS        OFF)
+    target_compile_options(${target} PRIVATE ${WEBHMI_WARNINGS})
+endfunction()
+
+# Static only: the target is an embedded device, and a shared library would
+# add a loader dependency and an ABI surface nobody asked for.
+add_library(webhmi_core STATIC src/core/version.cpp)
+add_library(webhmi::core ALIAS webhmi_core)
+target_include_directories(webhmi_core PUBLIC include)
+target_compile_definitions(webhmi_core PRIVATE WEBHMI_VERSION_STRING="${PROJECT_VERSION}")
+webhmi_configure(webhmi_core 17)
+
+if(WEBHMI_BUILD_TESTS)
+    enable_testing()
+    include(WebhmiDependencies)
+    add_subdirectory(tests)
+endif()
