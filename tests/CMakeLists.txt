@@ -23,6 +23,7 @@ add_executable(webhmi_unit_tests
     unit/test_bridge_contract.cpp
     unit/test_platform.cpp
     unit/test_seqlock.cpp
+    unit/test_shm_region.cpp
     unit/test_spsc_ring.cpp
     unit/test_triple_buffer.cpp
     unit/test_version.cpp)

@@ -48,10 +48,17 @@ webhmi_configure(webhmi_core 17)
 # (docs/adr/0001) and does not depend on webhmi_core.
 add_library(webhmi_bridge STATIC
     src/bridge/contract.cpp
-    src/bridge/cxx11_check.cpp)
+    src/bridge/cxx11_check.cpp
+    src/bridge/shm_region.cpp)
 add_library(webhmi::bridge ALIAS webhmi_bridge)
 target_include_directories(webhmi_bridge PUBLIC include)
 webhmi_configure(webhmi_bridge 11)
+# shm_open lives in librt before glibc 2.34 and in libc after; the library is
+# still present as a stub on newer systems, so linking it when found is safe.
+find_library(WEBHMI_RT_LIBRARY rt)
+if(WEBHMI_RT_LIBRARY)
+    target_link_libraries(webhmi_bridge PUBLIC ${WEBHMI_RT_LIBRARY})
+endif()
 
 if(WEBHMI_BUILD_TESTS)
     enable_testing()
