@@ -20,12 +20,56 @@ else()
 endif()
 
 add_executable(webhmi_unit_tests
+    unit/test_bridge_contract.cpp
+    unit/test_command_channel.cpp
+    unit/test_latency_stats.cpp
     unit/test_platform.cpp
+    unit/test_rt_sim.cpp
+    unit/test_seqlock.cpp
+    unit/test_shm_region.cpp
+    unit/test_spsc_ring.cpp
+    unit/test_triple_buffer.cpp
     unit/test_version.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core GTest::gtest_main)
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::rt_sim GTest::gtest_main)
+target_include_directories(webhmi_unit_tests PRIVATE unit)
+# Tests that measure the kernel (page faults) mean nothing when a user-mode
+# emulator is running the binary: they would count the emulator's own.
+if(CMAKE_CROSSCOMPILING_EMULATOR)
+    target_compile_definitions(webhmi_unit_tests PRIVATE WEBHMI_EMULATED=1)
+endif()
 target_compile_definitions(webhmi_unit_tests PRIVATE
     WEBHMI_EXPECTED_VERSION="${PROJECT_VERSION}"
     WEBHMI_EXPECTED_ARCH="${WEBHMI_EXPECTED_ARCH}"
     WEBHMI_EXPECTED_POINTER_BYTES=${CMAKE_SIZEOF_VOID_P})
 webhmi_configure(webhmi_unit_tests 17)
 add_test(NAME webhmi_unit_tests COMMAND webhmi_unit_tests)
+
+# The command line of the simulator, run as the user would run it. The unit
+# tests drive the loop in-process; these check that the executable starts, takes
+# its options, reports, and refuses what it should. add_test() runs a target
+# through CMAKE_CROSSCOMPILING_EMULATOR, so they run under qemu as well.
+add_test(NAME rt_sim_cli_runs_and_reports
+         COMMAND webhmi-rt-sim --name /webhmi-ctest-cli --duration-ms 200 --period-us 1000)
+set_tests_properties(rt_sim_cli_runs_and_reports PROPERTIES
+    PASS_REGULAR_EXPRESSION "rt-sim: [0-9]+ cycles at a period of 1000 us.*telemetry push.*status publish")
+
+add_test(NAME rt_sim_cli_help COMMAND webhmi-rt-sim --help)
+set_tests_properties(rt_sim_cli_help PROPERTIES PASS_REGULAR_EXPRESSION "usage: webhmi-rt-sim")
+
+add_test(NAME rt_sim_cli_rejects_unknown_options COMMAND webhmi-rt-sim --no-such-option)
+set_tests_properties(rt_sim_cli_rejects_unknown_options PROPERTIES
+    PASS_REGULAR_EXPRESSION "bad or incomplete option '--no-such-option'")
+
+add_test(NAME rt_sim_cli_rejects_a_bad_number
+         COMMAND webhmi-rt-sim --period-us twelve)
+set_tests_properties(rt_sim_cli_rejects_a_bad_number PROPERTIES
+    PASS_REGULAR_EXPRESSION "bad or incomplete option '--period-us'")
+
+add_test(NAME rt_sim_cli_rejects_a_bad_region_name
+         COMMAND webhmi-rt-sim --name no-slash --duration-ms 10)
+set_tests_properties(rt_sim_cli_rejects_a_bad_region_name PROPERTIES
+    PASS_REGULAR_EXPRESSION "cannot open region 'no-slash': bad region name")
+
+add_test(NAME bench_transport_smoke COMMAND webhmi-bench-transport --ops 3000)
+set_tests_properties(bench_transport_smoke PROPERTIES
+    PASS_REGULAR_EXPRESSION "shm ring +consumer draining +accepted.*unix socket +consumer stalled +refused")
