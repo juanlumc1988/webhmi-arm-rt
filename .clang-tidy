@@ -9,6 +9,15 @@
 #   cert-err58-cpp                       fires on every GoogleTest TEST() registration
 #   misc-non-private-member-variables-in-classes
 #                                        plain-data structs are the point of the bridge contract
+#   modernize-concat-nested-namespaces, modernize-type-traits
+#                                        suggest C++17 syntax (a::b, trait_v), but include/webhmi/bridge
+#                                        is C++11 on purpose (docs/adr/0001) and is also analysed
+#                                        through the C++17 tests that include it
+#   modernize-avoid-c-arrays             the shared-memory structs are fixed-layout and the stack
+#                                        word buffers are sized by constants; std::array adds nothing
+#   performance-enum-size                no enum is stored in a shared structure, so a smaller base
+#                                        type would save nothing
+#   bugprone-easily-swappable-parameters heuristic that fires on every (size, count) signature
 Checks: >
   -*,
   bugprone-*,
@@ -24,7 +33,12 @@ Checks: >
   -readability-identifier-length,
   -readability-magic-numbers,
   -cert-err58-cpp,
-  -misc-non-private-member-variables-in-classes
+  -misc-non-private-member-variables-in-classes,
+  -modernize-concat-nested-namespaces,
+  -modernize-type-traits,
+  -modernize-avoid-c-arrays,
+  -performance-enum-size,
+  -bugprone-easily-swappable-parameters
 WarningsAsErrors: '*'
 # Our own headers. GoogleTest is added as a system include (see
 # cmake/WebhmiDependencies.cmake), which clang-tidy skips by default.
