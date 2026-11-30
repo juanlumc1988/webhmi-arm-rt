@@ -38,6 +38,15 @@ fails, on purpose. QEMU user-mode emulation checks that the code builds and
 runs on ARM; it does not reproduce real memory reordering or timing, so it does
 not replace testing on the target.
 
+## Static checks
+
+`scripts/lint.sh` runs clang-format, clang-tidy and cppcheck over the C++
+sources, and CI runs the same script. `scripts/lint.sh --fix` applies
+clang-format in place first. Needs `clang`, `clang-format`, `clang-tidy`,
+`cppcheck` and `ninja`; CI uses the versions of Ubuntu 24.04 (LLVM 18,
+cppcheck 2.13), and other versions can report different findings. The checks
+are blocking: `.clang-tidy` treats every warning as an error.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).

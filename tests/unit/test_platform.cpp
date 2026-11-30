@@ -3,6 +3,7 @@
 // real-time workloads.
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 #include <gtest/gtest.h>
