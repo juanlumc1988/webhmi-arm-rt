@@ -9,13 +9,17 @@
 // bridge header with a template gets an explicit instantiation here.
 
 #include "webhmi/bridge/contract.h"
+#include "webhmi/bridge/seqlock.h"
 #include "webhmi/bridge/spsc_ring.h"
+#include "webhmi/bridge/triple_buffer.h"
 
 namespace webhmi {
 namespace bridge {
 
 template class SpscRing<TelemetryEvent>;
 template class SpscRing<Command>;
+template class Seqlock<Status>;
+template class TripleBuffer<Setpoints>;
 
 }  // namespace bridge
 }  // namespace webhmi

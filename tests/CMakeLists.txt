@@ -22,9 +22,12 @@ endif()
 add_executable(webhmi_unit_tests
     unit/test_bridge_contract.cpp
     unit/test_platform.cpp
+    unit/test_seqlock.cpp
     unit/test_spsc_ring.cpp
+    unit/test_triple_buffer.cpp
     unit/test_version.cpp)
 target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge GTest::gtest_main)
+target_include_directories(webhmi_unit_tests PRIVATE unit)
 target_compile_definitions(webhmi_unit_tests PRIVATE
     WEBHMI_EXPECTED_VERSION="${PROJECT_VERSION}"
     WEBHMI_EXPECTED_ARCH="${WEBHMI_EXPECTED_ARCH}"

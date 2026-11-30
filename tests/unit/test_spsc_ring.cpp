@@ -10,38 +10,18 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
-#include <new>
 #include <random>
 #include <thread>
 
 #include <gtest/gtest.h>
 
+#include "aligned_memory.h"
 #include "webhmi/bridge/contract.h"
 
 using namespace webhmi::bridge;  // NOLINT(google-build-using-namespace)
+using webhmi::testing_support::AlignedMemory;
 
 namespace {
-
-// Memory aligned to a cache line, and filled with a pattern rather than zeros:
-// create() must not depend on the memory it is given being clean.
-class AlignedMemory {
-public:
-    explicit AlignedMemory(std::size_t bytes)
-        : bytes_(bytes), memory_(::operator new(bytes, std::align_val_t{kCacheLine})) {
-        std::memset(memory_, 0xA5, bytes_);
-    }
-    ~AlignedMemory() { ::operator delete(memory_, std::align_val_t{kCacheLine}); }
-    AlignedMemory(const AlignedMemory&)            = delete;
-    AlignedMemory& operator=(const AlignedMemory&) = delete;
-
-    void* get() { return memory_; }
-    std::size_t size() const { return bytes_; }
-    RingControl* control() { return static_cast<RingControl*>(memory_); }
-
-private:
-    std::size_t bytes_;
-    void* memory_;
-};
 
 using Ring = SpscRing<std::uint64_t>;
 
@@ -100,16 +80,16 @@ TEST(SpscRingSetup, AttachRejectsAControlBlockThatCannotBelongToTheRing) {
     RingFixture f(8);
     Ring ring;
 
-    f.memory.control()->head.store(9);  // more queued than there are slots
-    f.memory.control()->tail.store(0);
+    f.memory.as<RingControl>()->head.store(9);  // more queued than there are slots
+    f.memory.as<RingControl>()->tail.store(0);
     EXPECT_FALSE(Ring::attach(f.memory.get(), f.memory.size(), 8, &ring));
 
-    f.memory.control()->head.store(0);  // tail ahead of head
-    f.memory.control()->tail.store(1);
+    f.memory.as<RingControl>()->head.store(0);  // tail ahead of head
+    f.memory.as<RingControl>()->tail.store(1);
     EXPECT_FALSE(Ring::attach(f.memory.get(), f.memory.size(), 8, &ring));
 
-    f.memory.control()->head.store(8);  // exactly full is fine
-    f.memory.control()->tail.store(0);
+    f.memory.as<RingControl>()->head.store(8);  // exactly full is fine
+    f.memory.as<RingControl>()->tail.store(0);
     EXPECT_TRUE(Ring::attach(f.memory.get(), f.memory.size(), 8, &ring));
 }
 
@@ -191,15 +171,15 @@ TEST(SpscRing, CountersSurviveWraparoundAt2To32) {
     // Start the free-running counters a few steps short of the wrap. The ring
     // is empty (head == tail), only its position is moved.
     const std::uint32_t start = 0xFFFFFFFCU;
-    f.memory.control()->head.store(start);
-    f.memory.control()->tail.store(start);
+    f.memory.as<RingControl>()->head.store(start);
+    f.memory.as<RingControl>()->tail.store(start);
     Ring producer = f.view();
     Ring consumer = f.view();
 
     for (std::uint64_t i = 0; i < 6; ++i) {  // head ends at 2, past the wrap
         ASSERT_TRUE(producer.try_push(i));
     }
-    EXPECT_EQ(f.memory.control()->head.load(), 2U);
+    EXPECT_EQ(f.memory.as<RingControl>()->head.load(), 2U);
     EXPECT_EQ(consumer.size(), 6U) << "head - tail must be right across the wrap";
 
     std::uint64_t out = 0;
@@ -210,8 +190,8 @@ TEST(SpscRing, CountersSurviveWraparoundAt2To32) {
     EXPECT_FALSE(consumer.try_pop(&out));
 
     // Fullness is also detected across the wrap.
-    f.memory.control()->head.store(start);
-    f.memory.control()->tail.store(start);
+    f.memory.as<RingControl>()->head.store(start);
+    f.memory.as<RingControl>()->tail.store(start);
     Ring fresh = f.view();
     for (std::uint64_t i = 0; i < 8; ++i) {
         ASSERT_TRUE(fresh.try_push(i));
