@@ -4,6 +4,11 @@
 # above the threshold that suits production code. Source code under src/ keeps
 # the root threshold.
 InheritParentConfig: true
+# Disabled for tests only: checking a response against a schema, or walking the
+# OpenAPI document, recurses over the nesting of that JSON, whose depth is what
+# the test data has (a handful of levels), not input from outside. Production
+# code keeps the check.
+Checks: '-misc-no-recursion'
 CheckOptions:
   - key:   readability-function-cognitive-complexity.Threshold
     value: '100'

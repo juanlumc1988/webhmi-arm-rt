@@ -1,11 +1,14 @@
 # webhmi-arm-rt
 Embedded web HMI for ARM Linux devices, served by a lightweight C++ server that coexists with real-time workloads. Configurable resource profiles, lock-free RT↔web bridge, PREEMPT_RT-aware, with unit tests and ARM cross-compilation.
 
-**Status: early.** The RT↔web bridge exists and is tested; there is no web server yet
-and no target hardware chosen.
+**Status: early.** The web side runs end to end against a simulated real-time process: a
+browser shows the real-time side's status, served by a C++ daemon that reads it through
+shared memory. There is no target hardware chosen yet, so nothing here has been measured on
+a board.
 
 - [`docs/initial-scope.md`](docs/initial-scope.md): original context and scope (architecture, resource profiles, RT-coexistence requirements, test strategy).
 - [`docs/roadmap.md`](docs/roadmap.md): epics, milestones, open decisions, and how work is split into pull requests and milestone branches.
+- [`docs/adr/`](docs/adr/): the decisions that shape the code, and why.
 
 ## What exists
 
@@ -18,14 +21,53 @@ and no target hardware chosen.
   following the same rules (fixed work per cycle, no allocation, bounded
   command intake) and reporting what its own calls into the bridge cost.
   `webhmi-rt-sim --help`.
+- **`webhmid`** (`src/daemon/`): the web side. It reads the real-time process
+  through the bridge and serves the API and the front end over HTTP
+  (cpp-httplib behind our own `IHttpServer`, with our own router and middleware
+  chain). It starts whether or not the real-time process is running, shows which,
+  and follows it when it goes away and comes back. Loopback by default, no
+  authentication yet, stops cleanly on `SIGTERM`. `webhmid --help`.
+- **The API** (`/api/v1/health`, `/version`, `/status`), described by
+  [`docs/api/openapi.json`](docs/api/openapi.json). A test holds the server to
+  that document from both sides: every response it can give validates against
+  it, and nothing is served that it does not describe.
+- **The front end** (`web/`: Preact, Vite and TypeScript, within a budget of 50 KB
+  gzip, today 10 KB): status and system views, built into static files that
+  `webhmid` serves precompressed. Node is for building and testing it and is never
+  on the device. See [`web/README.md`](web/README.md), which also describes the
+  mock of the API for developing without the device, and
+  [docs/adr/0003](docs/adr/0003-front-end-framework-and-size-budget.md) and
+  [0004](docs/adr/0004-front-end-delivery.md).
+- **The configuration** (`include/webhmi/config/`): a strictly read JSON file laid
+  over one of three resource profiles (`dedicated`, `shared`, `minimal`), with
+  every problem reported at once and a JSON Schema for editors. See
+  [`docs/config/`](docs/config/README.md). It is not read by `webhmid` yet:
+  reading it and applying it to the process are the next milestone.
 - **`webhmi-bench-transport`** (`tools/bench_transport/`): the measurement behind
   ADR-0002.
+
+## Trying it
+
+```console
+$ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+$ cmake --build build -j
+$ (cd web && npm ci && npm run package)
+$ build/webhmi-rt-sim --name /webhmi --duration-ms 600000 --quiet &
+$ build/webhmid --static-dir web/dist
+webhmid: listening on 127.0.0.1:8080
+```
+
+Then open <http://127.0.0.1:8080>. Stop the simulator and the page says the status is no
+longer updating; start it again and the page follows it. `curl 127.0.0.1:8080/api/v1/status`
+shows what the page shows.
 
 ## Building
 
 Needs CMake 3.20 or newer, a C++17 compiler and git. The first configure
-downloads GoogleTest (pinned by tag and commit), so it needs network access;
-see `cmake/WebhmiDependencies.cmake` for offline builds.
+downloads GoogleTest, cpp-httplib and nlohmann/json (each pinned by tag and
+commit and checked against it), so it needs network access; see
+`cmake/WebhmiDependencies.cmake` for offline builds. The front end needs Node 22
+and is built separately, in `web/`; the C++ build does not need it.
 
 ```console
 $ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DWEBHMI_WERROR=ON
@@ -53,10 +95,18 @@ fails, on purpose. QEMU user-mode emulation checks that the code builds and
 runs on ARM; it does not reproduce real memory reordering or timing, so it does
 not replace testing on the target.
 
+## Testing the whole path
+
+`ctest` runs the unit tests and starts `webhmid` and the simulator as processes of their
+own. The check that a real browser shows the real-time side, on the host and under QEMU
+with the ARM builds, is `web/e2e/smoke.mjs` (see [`web/README.md`](web/README.md)); CI
+runs it for the host, armv7 and aarch64.
+
 ## Static checks
 
 `scripts/lint.sh` runs clang-format, clang-tidy and cppcheck over the C++
-sources, and CI runs the same script. `scripts/lint.sh --fix` applies
+sources, and CI runs the same script. The front end is checked by `npm run verify`
+in `web/` (strict TypeScript, tests, the build and the size budget). `scripts/lint.sh --fix` applies
 clang-format in place first. Needs `clang`, `clang-format`, `clang-tidy`,
 `cppcheck` and `ninja`; CI uses the versions of Ubuntu 24.04 (LLVM 18,
 cppcheck 2.13), and other versions can report different findings. The checks

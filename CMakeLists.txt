@@ -5,7 +5,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
 
-option(WEBHMI_BUILD_TESTS "Build the unit tests" ON)
+option(WEBHMI_BUILD_TESTS  "Build the unit tests" ON)
+option(WEBHMI_BUILD_SERVER "Build the HTTP server and the daemon" ON)
 option(WEBHMI_WERROR      "Treat warnings as errors" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -46,6 +47,8 @@ webhmi_configure(webhmi_core 17)
 
 find_package(Threads REQUIRED)
 
+include(WebhmiDependencies)
+
 # The RT<->web bridge is shared with the real-time side, so it is C++11
 # (docs/adr/0001) and does not depend on webhmi_core.
 add_library(webhmi_bridge STATIC
@@ -62,6 +65,33 @@ find_library(WEBHMI_RT_LIBRARY rt)
 if(WEBHMI_RT_LIBRARY)
     target_link_libraries(webhmi_bridge PUBLIC ${WEBHMI_RT_LIBRARY})
 endif()
+
+# The application's HTTP vocabulary, router and server interface. No HTTP
+# library in here: adapters for those are separate targets.
+add_library(webhmi_http STATIC
+    src/http/types.cpp
+    src/http/router.cpp
+    src/http/fake_server.cpp
+    src/http/static_site.cpp
+    src/http/static_loader.cpp
+    src/http/middleware.cpp
+    src/http/auth.cpp
+    src/http/limits.cpp
+    src/http/audit.cpp)
+add_library(webhmi::http ALIAS webhmi_http)
+target_include_directories(webhmi_http PUBLIC include)
+webhmi_configure(webhmi_http 17)
+
+# The configuration and the resource profiles: a pure library, nothing in it opens
+# a file or touches the process. JSON is included only from its sources.
+add_library(webhmi_config STATIC
+    src/config/config.cpp
+    src/config/profiles.cpp
+    src/config/strict_json.cpp)
+add_library(webhmi::config ALIAS webhmi_config)
+target_include_directories(webhmi_config PUBLIC include)
+target_link_libraries(webhmi_config PRIVATE webhmi::bridge nlohmann_json::nlohmann_json)
+webhmi_configure(webhmi_config 17)
 
 # The RT-process stand-in: a library, so that tests can drive its loop, and a
 # command that wraps it.
@@ -82,8 +112,41 @@ target_include_directories(webhmi-bench-transport PRIVATE tools)
 target_link_libraries(webhmi-bench-transport PRIVATE webhmi::bridge Threads::Threads)
 webhmi_configure(webhmi-bench-transport 17)
 
+if(WEBHMI_BUILD_SERVER)
+    # The API: the endpoints and the reader of the bridge behind them. JSON is
+    # included only from the sources, not from the public headers.
+    add_library(webhmi_api STATIC
+        src/api/routes.cpp
+        src/api/shm_bridge_reader.cpp)
+    add_library(webhmi::api ALIAS webhmi_api)
+    target_link_libraries(webhmi_api
+        PUBLIC  webhmi::http webhmi::bridge
+        PRIVATE webhmi::core nlohmann_json::nlohmann_json)
+    webhmi_configure(webhmi_api 17)
+
+    # The adapter for cpp-httplib. The library is only included from this
+    # target's one source file, so the rest of the project never compiles it.
+    add_library(webhmi_http_httplib STATIC src/http/httplib_server.cpp)
+    add_library(webhmi::http_httplib ALIAS webhmi_http_httplib)
+    target_link_libraries(webhmi_http_httplib PUBLIC webhmi::http PRIVATE httplib::httplib)
+    webhmi_configure(webhmi_http_httplib 17)
+
+    # The daemon: everything webhmid does, as a library so that it can be tested
+    # in-process, and the executable that adds the command line and the signals.
+    add_library(webhmi_daemon STATIC
+        src/daemon/options.cpp
+        src/daemon/daemon.cpp)
+    add_library(webhmi::daemon ALIAS webhmi_daemon)
+    target_link_libraries(webhmi_daemon
+        PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge)
+    webhmi_configure(webhmi_daemon 17)
+
+    add_executable(webhmid src/daemon/main.cpp)
+    target_link_libraries(webhmid PRIVATE webhmi::daemon webhmi::core Threads::Threads)
+    webhmi_configure(webhmid 17)
+endif()
+
 if(WEBHMI_BUILD_TESTS)
     enable_testing()
-    include(WebhmiDependencies)
     add_subdirectory(tests)
 endif()

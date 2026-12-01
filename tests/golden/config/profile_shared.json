@@ -1,0 +1,36 @@
+{
+  "auth": {
+    "mode": "none"
+  },
+  "bridge": {
+    "region": "/webhmi",
+    "stale_after_ms": 1000
+  },
+  "frontend": {
+    "static_dir": ""
+  },
+  "log": {
+    "level": "info"
+  },
+  "profile": "shared",
+  "resources": {
+    "cpu_affinity": [],
+    "memory_limit_bytes": 0,
+    "nice": 10,
+    "scheduler": "other"
+  },
+  "server": {
+    "idle_timeout_ms": 5000,
+    "listen": "127.0.0.1",
+    "max_body_bytes": 65536,
+    "max_connections": 16,
+    "port": 8080,
+    "read_timeout_ms": 5000,
+    "threads": 2,
+    "write_timeout_ms": 5000
+  },
+  "telemetry": {
+    "max_websockets": 4,
+    "rate_hz": 10
+  }
+}

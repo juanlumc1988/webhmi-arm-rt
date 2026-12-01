@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+// real-time workloads.
+//
+// The configuration of the web side, as a value, and how it is made.
+//
+// A configuration is a resource profile (profiles.h) with the file's overrides on
+// top of it. The profile says what the daemon does by default on a machine of a
+// given kind (dedicated cores, shared with real-time work, or very tight); the
+// file says where this machine differs. Nothing is read from anywhere else, and
+// nothing has a default of its own in code: every value a Config holds came from
+// a profile or from the file, so there is one place to read to know what runs.
+//
+// The file is JSON (D4), read strictly, because a configuration that is silently
+// misread is worse than one that is refused:
+//
+//   - no comments, no trailing commas, no `null`;
+//   - a key twice in one object is an error (JSON allows it, and which one wins
+//     is not something a person editing a file should have to know);
+//   - a key that is not known is an error, not ignored: `"thread": 4` must not
+//     quietly leave the threads at 2;
+//   - a value of the wrong type, or out of range, is an error that says which
+//     key and what is allowed.
+//
+// Failures are returned, never thrown, and all of them at once, so that fixing a
+// file is one round and not one error at a time.
+//
+// This is the pure core: no file is opened and no setting is applied here. Reading
+// the file, and applying affinity, priority, limits and the rest to the process,
+// are E3.3 and E3.4.
+
+#ifndef WEBHMI_CONFIG_CONFIG_H
+#define WEBHMI_CONFIG_CONFIG_H
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace webhmi {
+namespace config {
+
+// What a file may be at most: far more than any configuration needs, and a bound
+// on what a mistake (the wrong file) can make the daemon read.
+constexpr std::size_t kMaxConfigBytes = std::size_t{64} * 1024;
+
+// The profile used when the file does not name one.
+constexpr const char* kDefaultProfile = "shared";
+
+enum class SchedulerPolicy {
+    kOther,  // SCHED_OTHER: the normal one
+    kBatch,  // SCHED_BATCH: for work that does not need to be woken quickly
+    kIdle    // SCHED_IDLE: only when nothing else wants the CPU
+    // Real-time policies are not offered: the web side must never compete with
+    // the real-time one.
+};
+
+enum class LogLevel { kError, kWarn, kInfo, kDebug };
+
+const char* to_string(SchedulerPolicy policy);
+const char* to_string(LogLevel level);
+
+struct ServerSettings {
+    std::string listen;
+    std::uint16_t port             = 0;
+    std::uint32_t threads          = 0;  // requests served at once
+    std::uint32_t max_connections  = 0;  // open connections, WebSockets included
+    std::uint32_t max_body_bytes   = 0;
+    std::uint32_t read_timeout_ms  = 0;
+    std::uint32_t write_timeout_ms = 0;
+    std::uint32_t idle_timeout_ms  = 0;  // 0 closes a connection after each response
+};
+
+struct BridgeSettings {
+    std::string region;  // the shared-memory region of the real-time process
+    std::uint32_t stale_after_ms = 0;
+};
+
+struct FrontendSettings {
+    std::string static_dir;  // empty: only the API is served
+};
+
+struct AuthSettings {
+    std::string mode;
+};
+
+struct TelemetrySettings {
+    std::uint32_t rate_hz        = 0;  // 0: no telemetry is pushed
+    std::uint32_t max_websockets = 0;
+};
+
+struct ResourceSettings {
+    // CPUs the web side may run on; empty leaves it where the system puts it.
+    std::vector<std::uint32_t> cpu_affinity;
+    SchedulerPolicy scheduler = SchedulerPolicy::kOther;
+    std::uint32_t nice        = 0;  // 0 to 19: never above normal priority
+    // In-process cap on the memory taken; 0 is none. The hard limit is the
+    // service manager's (MemoryMax=), this is a second line.
+    std::uint64_t memory_limit_bytes = 0;
+};
+
+struct LogSettings {
+    LogLevel level = LogLevel::kInfo;
+};
+
+struct Config {
+    std::string profile;  // the profile it was made from
+    ServerSettings server;
+    BridgeSettings bridge;
+    FrontendSettings frontend;
+    AuthSettings auth;
+    TelemetrySettings telemetry;
+    ResourceSettings resources;
+    LogSettings log;
+};
+
+// One thing wrong, and where: `path` is the key as written in the file
+// ("server.threads", "resources.cpu_affinity[1]"), empty for the document as a
+// whole.
+struct Diagnostic {
+    std::string path;
+    std::string message;
+};
+
+// "server.threads: must be from 1 to 64", or just the message for the document.
+std::string format(const Diagnostic& diagnostic);
+
+struct LoadResult {
+    Config config;                     // meaningful only if ok()
+    std::vector<Diagnostic> problems;  // in order of path, none if all is well
+
+    bool ok() const { return problems.empty(); }
+};
+
+// The configuration a file's text describes: the profile it names (the default
+// one if it names none) with the file's values laid over it. The text is an
+// object; every key in it is optional, and an object given for a section
+// replaces only the keys it contains, so `{"server":{"port":9000}}` changes the
+// port and nothing else. Arrays and scalars replace what they are given for.
+//
+// A "$schema" key at the top is allowed and ignored: that is how editors are
+// pointed at the schema (docs/config/).
+LoadResult load_config(const std::string& text);
+
+// A profile as it is, with no overrides.
+LoadResult load_profile(const std::string& name);
+
+// What is wrong with a Config that was built by hand rather than loaded: the
+// ranges of every field and the constraints between them. load_config() applies
+// this to what it builds.
+std::vector<Diagnostic> validate(const Config& config);
+
+// The configuration as JSON: keys in alphabetical order, two-space indent, a
+// newline at the end. The same Config always gives the same bytes, so this is
+// what tests compare and what a command that prints the effective configuration
+// shows; load_config(to_json(c)) gives c back.
+std::string to_json(const Config& config);
+
+}  // namespace config
+}  // namespace webhmi
+
+#endif  // WEBHMI_CONFIG_CONFIG_H

@@ -5,6 +5,7 @@
 #include "webhmi/bridge/seqlock.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -180,15 +181,28 @@ TEST(SeqlockConcurrent, ReadersNeverSeeATornValueOrTimeGoBackwards) {
         std::uint64_t last      = 0;
     };
     Result results[2];
+    // How far each reader has got, for the writer to see.
+    std::atomic<std::uint64_t> progress[2] = {{0}, {0}};
+    constexpr std::uint64_t kEnoughReads   = 200;
 
     std::thread writer([&] {
         for (std::uint64_t n = 1; n <= kPublishes; ++n) {
             f.writer.publish(make_status(n));
         }
+        // Publishing is much faster than starting a thread, and on a busy machine (a
+        // CI runner, one CPU) the writer can be done before a reader has run: then
+        // nothing was concurrent and the test says nothing. So the writer goes on with
+        // the last value until both readers have read, or it is clear one never will.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while ((progress[0].load() < kEnoughReads || progress[1].load() < kEnoughReads) &&
+               std::chrono::steady_clock::now() < deadline) {
+            f.writer.publish(make_status(kPublishes));
+            std::this_thread::yield();
+        }
         done.store(true, std::memory_order_release);
     });
 
-    const auto read_loop = [&](Result& r) {
+    const auto read_loop = [&](Result& r, std::atomic<std::uint64_t>& seen) {
         Snapshot view;
         ASSERT_TRUE(Snapshot::attach(f.memory.get(), f.memory.size(), &view));
         Status s;
@@ -198,6 +212,7 @@ TEST(SeqlockConcurrent, ReadersNeverSeeATornValueOrTimeGoBackwards) {
                 continue;
             }
             ++r.reads;
+            seen.store(r.reads);
             if (!is_initial_value(s) && !is_consistent(s)) {
                 ++r.torn;
             }
@@ -207,8 +222,8 @@ TEST(SeqlockConcurrent, ReadersNeverSeeATornValueOrTimeGoBackwards) {
             r.last = s.cycle_count;
         }
     };
-    std::thread reader_a(read_loop, std::ref(results[0]));
-    std::thread reader_b(read_loop, std::ref(results[1]));
+    std::thread reader_a(read_loop, std::ref(results[0]), std::ref(progress[0]));
+    std::thread reader_b(read_loop, std::ref(results[1]), std::ref(progress[1]));
     writer.join();
     reader_a.join();
     reader_b.join();
@@ -216,7 +231,7 @@ TEST(SeqlockConcurrent, ReadersNeverSeeATornValueOrTimeGoBackwards) {
     for (const Result& r : results) {
         EXPECT_EQ(r.torn, 0U) << "a read mixed two values";
         EXPECT_EQ(r.regressed, 0U) << "a reader saw an older value after a newer one";
-        EXPECT_GT(r.reads, 0U);
+        EXPECT_GE(r.reads, kEnoughReads) << "a reader never got to run";
     }
     Status last;
     ASSERT_TRUE(f.reader.try_read(&last));

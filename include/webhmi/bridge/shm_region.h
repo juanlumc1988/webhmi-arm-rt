@@ -103,6 +103,10 @@ public:
     // (0 = do not wait) before reporting kNotFound or kNotReady.
     static OpenResult attach(const char* name, SharedRegion* out, std::uint32_t wait_ms = 0);
 
+    // Whether `name` is one create() and attach() would take: so that a
+    // configuration can be refused at start-up, not found "missing" for ever.
+    static bool valid_name(const char* name);
+
     // Removes the name; processes that already mapped the region keep it.
     // Returns false and sets errno if there was nothing to remove.
     static bool unlink(const char* name);

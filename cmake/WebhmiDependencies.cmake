@@ -17,8 +17,13 @@
 # -DWEBHMI_SKIP_DEPENDENCY_VERIFY=ON disables the check entirely -- for trying
 # a newer version on purpose, never for a release build.
 #
+# Which ones are fetched depends on what is being built: GoogleTest only with the
+# tests, the HTTP library only with the server (WEBHMI_BUILD_SERVER).
+#
 # Licences, all compatible with Apache-2.0:
-#   GoogleTest   BSD-3-Clause
+#   GoogleTest      BSD-3-Clause
+#   cpp-httplib     MIT
+#   nlohmann/json   MIT
 
 include(FetchContent)
 
@@ -91,12 +96,56 @@ webhmi_declare(googletest
     https://github.com/google/googletest.git
     v1.17.0 52eb8108c5bdec04579160ae17225d66034bd723)
 
+# The server library of the first adapter (E2.2). Header-only; it speaks plain
+# HTTP and answers on the thread pool this project hands it. Whether a different
+# server replaces it is the question of the spike in E5.
+webhmi_declare(httplib
+    https://github.com/yhirose/cpp-httplib.git
+    v0.69.0 22a57ffeba9f319d529ae8a1380773eaee591678)
+
+# JSON for the API and, later, the configuration files (D4: JSON, one format).
+# A tag that is annotated: the commit below is the one it points to (`git
+# ls-remote` lists it on the `^{}` line, not on the tag's own line).
+webhmi_declare(nlohmann_json
+    https://github.com/nlohmann/json.git
+    v3.12.0 55f93686c01528224f448c19128836e7df245f72)
+
 # ---- GoogleTest + GoogleMock ------------------------------------------------
 
-set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-set(BUILD_GMOCK   ON  CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(googletest)
-webhmi_verify(googletest)
-foreach(t gtest gtest_main gmock gmock_main)
-    webhmi_as_system(${t})
-endforeach()
+if(WEBHMI_BUILD_TESTS)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    set(BUILD_GMOCK   ON  CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googletest)
+    webhmi_verify(googletest)
+    foreach(t gtest gtest_main gmock gmock_main)
+        webhmi_as_system(${t})
+    endforeach()
+endif()
+
+# ---- cpp-httplib ------------------------------------------------------------
+
+if(WEBHMI_BUILD_SERVER)
+    # By default the library links OpenSSL, zlib, Brotli and zstd if it finds them
+    # on the machine, so the same source would build into different binaries on
+    # different hosts. Nothing is used implicitly: TLS and compression are
+    # decisions of their own (E6), not what happens to be installed.
+    foreach(feature OPENSSL WOLFSSL MBEDTLS ZLIB BROTLI ZSTD)
+        set(HTTPLIB_USE_${feature}_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+    endforeach()
+    set(HTTPLIB_USE_NON_BLOCKING_GETADDRINFO OFF CACHE BOOL "" FORCE)  # nothing here resolves names
+    set(HTTPLIB_COMPILE OFF CACHE BOOL "" FORCE)                       # header-only, no Python step
+    set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(httplib)
+    webhmi_verify(httplib)
+    webhmi_as_system(httplib)
+endif()
+
+# ---- nlohmann/json ----------------------------------------------------------
+
+# The configuration reads JSON whether or not the server is built, so this is not
+# inside the server's block.
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+set(JSON_Install    OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(nlohmann_json)
+webhmi_verify(nlohmann_json)
+webhmi_as_system(nlohmann_json)
