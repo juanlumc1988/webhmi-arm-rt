@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <exception>
 #include <map>
 #include <set>
 #include <string>
@@ -86,6 +85,19 @@ std::size_t literal_count(const std::vector<std::string>& segments) {
         segments.begin(), segments.end(), [](const std::string& s) { return !is_parameter(s); }));
 }
 
+// Runs a handler; a failure of it is the one 500 of this API, and `*failed` says
+// that it was one. The text of an exception is not sent: it may say more about
+// the machine than a client should be told.
+Response run_handler(const Handler& handler, const Request& request, bool* failed) {
+    *failed = false;
+    try {
+        return handler(request);
+    } catch (...) {
+        *failed = true;
+        return Response::error(500, "internal_error", "the request could not be processed");
+    }
+}
+
 }  // namespace
 
 bool Router::add(Method method, const std::string& pattern, Handler handler) {
@@ -145,6 +157,10 @@ std::vector<std::pair<Method, std::string>> Router::routes() const {
     return out;
 }
 
+void Router::set_fallback(Handler handler) {
+    fallback_ = std::move(handler);
+}
+
 Response Router::dispatch(Request request) const {
     if (request.path.empty() || request.path.front() != '/') {
         return Response::error(400, "bad_request", "the path must begin with '/'");
@@ -178,6 +194,10 @@ Response Router::dispatch(Request request) const {
 
     if (best == nullptr) {
         if (methods_for_path.empty()) {
+            if (fallback_) {
+                bool failed = false;
+                return run_handler(fallback_, request, &failed);
+            }
             return Response::error(404, "not_found", "no such resource");
         }
         Response r = Response::error(405, "method_not_allowed",
@@ -186,17 +206,11 @@ Response Router::dispatch(Request request) const {
         return r;
     }
 
-    request.params = std::move(best_params);
-    Response response;
-    try {
-        response = best->handler(request);
-    } catch (const std::exception& e) {
-        // The text is not sent: it may say more about the machine than a client
-        // should be told.
-        (void)e;
-        return Response::error(500, "internal_error", "the request could not be processed");
-    } catch (...) {
-        return Response::error(500, "internal_error", "the request could not be processed");
+    request.params    = std::move(best_params);
+    bool failed       = false;
+    Response response = run_handler(best->handler, request, &failed);
+    if (failed) {
+        return response;
     }
 
     if (head) {

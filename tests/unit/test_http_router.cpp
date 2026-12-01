@@ -232,6 +232,57 @@ TEST(RouterDispatch, DoesNotModifyTheRequestTheCallerKeeps) {
     EXPECT_TRUE(req.params.empty()) << "the router works on its own copy";
 }
 
+TEST(RouterFallback, AnswersWhereNoRouteHasThePathForEveryMethod) {
+    Router r;
+    r.add(Method::kGet, "/api/x", text("route"));
+    r.set_fallback([](const Request& req) {
+        Response resp;
+        resp.body = std::string("fallback ") + to_string(req.method) + " " + req.path;
+        return resp;
+    });
+    EXPECT_EQ(r.dispatch(get("/other")).body, "fallback GET /other");
+    EXPECT_EQ(r.dispatch(with_method(Method::kPost, "/other")).body, "fallback POST /other");
+    EXPECT_EQ(r.dispatch(with_method(Method::kHead, "/other")).body, "fallback HEAD /other")
+        << "HEAD is the fallback's to answer";
+    EXPECT_EQ(r.dispatch(get("/")).body, "fallback GET /");
+}
+
+TEST(RouterFallback, NeverReplacesARoute) {
+    Router r;
+    r.add(Method::kGet, "/api/x", text("route"));
+    r.set_fallback(text("fallback"));
+    EXPECT_EQ(r.dispatch(get("/api/x")).body, "route");
+    const Response wrong = r.dispatch(with_method(Method::kPost, "/api/x"));
+    EXPECT_EQ(wrong.status, 405) << "the path has a route: not a file lookup";
+    EXPECT_EQ(header_of(wrong, "Allow"), "GET, HEAD");
+}
+
+TEST(RouterFallback, DoesNotSeeABadPathAndHasNoParams) {
+    Router r;
+    bool called = false;
+    r.set_fallback([&called](const Request& req) {
+        called = true;
+        EXPECT_TRUE(req.params.empty());
+        return Response();
+    });
+    EXPECT_EQ(r.dispatch(get("/a%zz")).status, 400);
+    EXPECT_EQ(r.dispatch(get("no-slash")).status, 400);
+    EXPECT_FALSE(called);
+    r.dispatch(get("/fine"));
+    EXPECT_TRUE(called);
+}
+
+TEST(RouterFallback, AThrowingFallbackIs500WithoutLeakingAndAnEmptyOneRemovesIt) {
+    Router r;
+    r.set_fallback([](const Request&) -> Response { throw std::runtime_error("secret"); });
+    const Response resp = r.dispatch(get("/x"));
+    EXPECT_EQ(resp.status, 500);
+    EXPECT_EQ(resp.body.find("secret"), std::string::npos);
+
+    r.set_fallback(Handler());
+    EXPECT_EQ(r.dispatch(get("/x")).status, 404) << "back to the router's own 404";
+}
+
 TEST(RouterDispatch, ManyThreadsMayDispatchAtOnce) {
     Router r;
     r.add(Method::kGet, "/items/{id}", [](const Request& req) {

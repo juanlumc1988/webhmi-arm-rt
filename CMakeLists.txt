@@ -71,7 +71,9 @@ endif()
 add_library(webhmi_http STATIC
     src/http/types.cpp
     src/http/router.cpp
-    src/http/fake_server.cpp)
+    src/http/fake_server.cpp
+    src/http/static_site.cpp
+    src/http/static_loader.cpp)
 add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
 webhmi_configure(webhmi_http 17)

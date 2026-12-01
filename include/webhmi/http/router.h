@@ -45,12 +45,20 @@ public:
     // same method and pattern were already registered.
     bool add(Method method, const std::string& pattern, Handler handler);
 
+    // The handler for a request whose path no route has, instead of the 404:
+    // what serves the front end's files, while the routes are the API. It is
+    // called with the request as received, whatever its method (so HEAD is the
+    // handler's to answer), and never for a path that has a route: a wrong
+    // method on an API path is still a 405, not a file lookup. An empty handler
+    // removes it. Set it before the server starts, like the routes.
+    void set_fallback(Handler handler);
+
     // Finds the handler for the request and runs it.
     //
     //   400  the path is not a path (no leading '/', or bad percent-encoding)
-    //   404  no route has this path
+    //   404  no route has this path (and there is no fallback handler)
     //   405  a route has this path but not this method; with an Allow header
-    //   500  the handler threw
+    //   500  the handler (or the fallback) threw
     //
     // HEAD is answered from the GET route of the same path, with the body
     // dropped and Content-Length set to what it would have been. Errors are the
@@ -74,6 +82,7 @@ private:
                         std::map<std::string, std::string>* params);
 
     std::vector<Route> routes_;
+    Handler fallback_;
 };
 
 }  // namespace http
