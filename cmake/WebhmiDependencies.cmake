@@ -138,10 +138,14 @@ if(WEBHMI_BUILD_SERVER)
     FetchContent_MakeAvailable(httplib)
     webhmi_verify(httplib)
     webhmi_as_system(httplib)
-
-    set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
-    set(JSON_Install    OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(nlohmann_json)
-    webhmi_verify(nlohmann_json)
-    webhmi_as_system(nlohmann_json)
 endif()
+
+# ---- nlohmann/json ----------------------------------------------------------
+
+# The configuration reads JSON whether or not the server is built, so this is not
+# inside the server's block.
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+set(JSON_Install    OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(nlohmann_json)
+webhmi_verify(nlohmann_json)
+webhmi_as_system(nlohmann_json)
