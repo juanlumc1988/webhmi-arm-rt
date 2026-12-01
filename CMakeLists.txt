@@ -120,6 +120,19 @@ add_executable(webhmi-rt-sim tools/rt_sim/main.cpp)
 target_link_libraries(webhmi-rt-sim PRIVATE webhmi::rt_sim)
 webhmi_configure(webhmi-rt-sim 17)
 
+# The evaluator of the RT validation (E7.1): reads cyclictest's JSON and decides whether the deadline
+# was kept with the web side up. A library, so that it is tested, and the command the scripts of
+# tests/rt call.
+add_library(webhmi_rt_eval STATIC tools/rt_eval/rt_eval.cpp)
+add_library(webhmi::rt_eval ALIAS webhmi_rt_eval)
+target_include_directories(webhmi_rt_eval PUBLIC tools)
+target_link_libraries(webhmi_rt_eval PRIVATE nlohmann_json::nlohmann_json)
+webhmi_configure(webhmi_rt_eval 17)
+
+add_executable(webhmi-rt-eval tools/rt_eval/main.cpp)
+target_link_libraries(webhmi-rt-eval PRIVATE webhmi::rt_eval)
+webhmi_configure(webhmi-rt-eval 17)
+
 # What the two transports considered for the RT<->web link cost the RT side
 # (docs/adr/0002). A tool, run by hand; the tests only smoke-test it.
 add_executable(webhmi-bench-transport tools/bench_transport/bench_transport.cpp)

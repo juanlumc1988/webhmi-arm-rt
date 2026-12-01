@@ -39,6 +39,7 @@ add_executable(webhmi_unit_tests
     unit/test_openapi_validator.cpp
     unit/test_os_resources.cpp
     unit/test_platform.cpp
+    unit/test_rt_eval.cpp
     unit/test_rt_sim.cpp
     unit/test_seqlock.cpp
     unit/test_shm_region.cpp
@@ -48,7 +49,7 @@ add_executable(webhmi_unit_tests
     unit/test_triple_buffer.cpp
     unit/test_version.cpp)
 target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::config webhmi::platform webhmi::rt_sim
-    nlohmann_json::nlohmann_json GTest::gtest_main)
+    webhmi::rt_eval nlohmann_json::nlohmann_json GTest::gtest_main)
 # src/config: the strict reader and the merge are tested on their own, through
 # the private header they have.
 target_include_directories(webhmi_unit_tests PRIVATE unit ${PROJECT_SOURCE_DIR}/src/config)
@@ -62,6 +63,14 @@ target_compile_definitions(webhmi_unit_tests PRIVATE
     WEBHMI_EXPECTED_VERSION="${PROJECT_VERSION}"
     WEBHMI_EXPECTED_ARCH="${WEBHMI_EXPECTED_ARCH}"
     WEBHMI_EXPECTED_POINTER_BYTES=${CMAKE_SIZEOF_VOID_P})
+# Programs the tests run as a user would (the evaluator, and with the server the daemon and the
+# simulator), through the emulator in a cross build, joined with '|' so that it can be one string
+# in the source.
+string(REPLACE ";" "|" WEBHMI_EMULATOR_JOINED "${CMAKE_CROSSCOMPILING_EMULATOR}")
+add_dependencies(webhmi_unit_tests webhmi-rt-eval)
+target_compile_definitions(webhmi_unit_tests PRIVATE
+    WEBHMI_RT_EVAL_PATH="$<TARGET_FILE:webhmi-rt-eval>"
+    WEBHMI_EMULATOR="${WEBHMI_EMULATOR_JOINED}")
 
 # The tests of the server: the API, the library's adapter, the middleware, the daemon. The
 # daemon and the simulator are also started as programs, as a user would start them, through
@@ -93,13 +102,11 @@ if(WEBHMI_BUILD_SERVER)
         target_compile_definitions(webhmi_unit_tests PRIVATE
             WEBHMI_BENCH_MONGOOSE_PATH="$<TARGET_FILE:webhmi-bench-mongoose>")
     endif()
-    string(REPLACE ";" "|" WEBHMI_EMULATOR_JOINED "${CMAKE_CROSSCOMPILING_EMULATOR}")
     target_compile_definitions(webhmi_unit_tests PRIVATE
         WEBHMI_DAEMON_PATH="$<TARGET_FILE:webhmid>"
         WEBHMI_RT_SIM_PATH="$<TARGET_FILE:webhmi-rt-sim>"
         WEBHMI_BENCH_HTTPLIB_PATH="$<TARGET_FILE:webhmi-bench-httplib>"
-        WEBHMI_BENCH_BASELINE_PATH="$<TARGET_FILE:webhmi-bench-baseline>"
-        WEBHMI_EMULATOR="${WEBHMI_EMULATOR_JOINED}")
+        WEBHMI_BENCH_BASELINE_PATH="$<TARGET_FILE:webhmi-bench-baseline>")
 endif()
 webhmi_configure(webhmi_unit_tests 17)
 add_test(NAME webhmi_unit_tests COMMAND webhmi_unit_tests)
