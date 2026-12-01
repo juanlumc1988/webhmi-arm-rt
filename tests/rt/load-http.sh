@@ -14,8 +14,11 @@
 #   --cpus SET         taskset for wrk, e.g. 0-1                        (default: not pinned)
 #   --out FILE         also keep wrk's output here
 #
-# The exit status is wrk's, and 1 if it saw socket errors or answers that were not 2xx or 3xx: a load
-# that the server could not take is not a load that was applied.
+# The exit status is wrk's, and 1 if more than 1% of what it asked came back as a socket error or as
+# an answer that was not 2xx or 3xx: a load that the server could not take is not a load that was
+# applied. A few errors are not that: a client that reconnects at once after the server closed a
+# kept-alive connection can find its place still taken, when the server holds exactly as many
+# connections as it admits.
 
 set -euo pipefail
 
@@ -53,7 +56,17 @@ status=0
 cat "$tmp"
 [ -n "$out" ] && cp "$tmp" "$out"
 [ "$status" -eq 0 ] || exit "$status"
-if grep -q -E 'Socket errors:|Non-2xx or 3xx' "$tmp"; then
-    echo "load-http: the server did not take all of the load (errors above)" >&2
-    exit 1
+# Errors as a share of the requests: "Socket errors: connect 0, read 10, write 0, timeout 0" and
+# "Non-2xx or 3xx responses: 5" over "1234567 requests in 30.00s".
+read -r requests errors < <(awk '
+    / requests in / { requests = $1 }
+    /Socket errors:/ { gsub(/[^0-9 ]/, " "); for (i = 1; i <= NF; i++) errors += $i }
+    /Non-2xx or 3xx/ { errors += $NF }
+    END { print requests + 0, errors + 0 }' "$tmp")
+if [ "$errors" -gt 0 ]; then
+    if [ "$requests" -eq 0 ] || [ $((errors * 100)) -gt "$requests" ]; then
+        echo "load-http: the server did not take the load: $errors errors in $requests requests" >&2
+        exit 1
+    fi
+    echo "load-http: $errors errors in $requests requests (under 1%): the load was applied" >&2
 fi

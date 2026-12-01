@@ -17,7 +17,8 @@
 #   --web-cpus SET       the CPUs of the web side and its load                         (default: all the others)
 #   --stress PROFILE     background stress on the web CPUs, in both runs: none, light, medium, heavy
 #                                                                                   (default none)
-#   --http-connections N wrk connections on /api/v1/status                          (default 8; 0: no HTTP load)
+#   --http-connections N wrk connections on /api/v1/status; 0: no HTTP load   (default: 8, or the 4
+#                        that the minimal profile admits: a load of more is refused by design)
 #   --ws-url URL         also keep this many WebSocket clients on this URL      (needs --ws-clients)
 #   --ws-clients N                                                                  (default 0)
 #   --deadline-us N      the worst latency may not exceed it                        (default 1000)
@@ -41,7 +42,7 @@ duration=60
 rt_cpus=""
 web_cpus=""
 stress=none
-http_connections=8
+http_connections=""
 ws_url=""
 ws_clients=0
 deadline=1000
@@ -77,6 +78,10 @@ done
 die() { echo "run-validation: $*" >&2; exit 2; }
 [ -n "$build" ] && [ -n "$out" ] || die "--build-dir and --out are needed"
 case "$profile" in dedicated|shared|minimal) ;; *) die "--profile is dedicated, shared or minimal" ;; esac
+# What the profile admits: its max_connections, so that the load asked for by default is one it will take.
+if [ -z "$http_connections" ]; then
+    if [ "$profile" = minimal ]; then http_connections=4; else http_connections=8; fi
+fi
 for pair in "duration:$duration" "deadline-us:$deadline" "max-delta-us:$max_delta" "ws-clients:$ws_clients" \
             "http-connections:$http_connections"; do
     [[ "${pair#*:}" =~ ^[0-9]+$ ]] || die "--${pair%%:*} must be a whole number"
