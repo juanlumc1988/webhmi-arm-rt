@@ -4,6 +4,7 @@
 
 #include "webhmi/api/shm_bridge_reader.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <utility>
@@ -42,6 +43,19 @@ BridgeSnapshot ShmBridgeReader::read_locked(std::uint64_t now_ns) {
     snapshot.has_status                           = status.publish_count() != 0 &&
                           status.try_read(&snapshot.status, options_.status_read_tries);
     return snapshot;
+}
+
+std::size_t ShmBridgeReader::drain_telemetry(bridge::TelemetryEvent* out, std::size_t max) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!region_.valid()) {
+        return 0;
+    }
+    bridge::SpscRing<bridge::TelemetryEvent>& ring = region_.telemetry();
+    std::size_t taken                              = 0;
+    while (taken < max && ring.try_pop(&out[taken])) {
+        ++taken;
+    }
+    return taken;
 }
 
 BridgeSnapshot ShmBridgeReader::read() {

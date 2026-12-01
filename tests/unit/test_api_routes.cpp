@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
 #include <nlohmann/json_fwd.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -241,6 +242,10 @@ class ThrowingBridge final : public IBridgeReader {
 public:
     BridgeSnapshot read() override {
         throw std::runtime_error("shared memory exploded: /dev/shm/x");
+    }
+    std::size_t drain_telemetry(webhmi::bridge::TelemetryEvent* /*out*/,
+                                std::size_t /*max*/) override {
+        return 0;
     }
 };
 

@@ -88,6 +88,18 @@ add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
 webhmi_configure(webhmi_http 17)
 
+# The telemetry of the web side (E4, docs/adr/0007): the pump that takes the RT side's events off the
+# ring and the messages the clients get. It sees the bridge reader as an interface and the
+# WebSocket layer as a sink, so nothing of the HTTP library is in it and it is built whatever
+# WEBHMI_BUILD_SERVER says.
+add_library(webhmi_telemetry STATIC
+    src/telemetry/frame.cpp
+    src/telemetry/pump.cpp)
+add_library(webhmi::telemetry ALIAS webhmi_telemetry)
+target_include_directories(webhmi_telemetry PUBLIC include)
+target_link_libraries(webhmi_telemetry PUBLIC webhmi::bridge webhmi::http Threads::Threads)
+webhmi_configure(webhmi_telemetry 17)
+
 # The configuration and the resource profiles: a pure library, nothing in it opens
 # a file or touches the process. JSON is included only from its sources.
 add_library(webhmi_config STATIC

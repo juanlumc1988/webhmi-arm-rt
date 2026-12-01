@@ -147,6 +147,81 @@ TEST_F(ShmBridgeReaderTest, ReportsTheTelemetryRingFromTheConsumersSide) {
     EXPECT_EQ(s.telemetry.high_water, 8U);
 }
 
+TEST_F(ShmBridgeReaderTest, DrainingTakesTheEventsOffTheRingOldestFirstAndFreesItsRoom) {
+    SharedRegion rt;
+    ASSERT_TRUE(create_rt_region(&rt, 8));
+    for (std::uint32_t i = 0; i < 6; ++i) {
+        TelemetryEvent e{};
+        e.sequence     = i;
+        e.value        = 100 + i;
+        e.signal_id    = static_cast<std::uint16_t>(i % 2);
+        e.timestamp_ns = 1000 + i;
+        ASSERT_TRUE(rt.telemetry().try_push(e));
+    }
+    ShmBridgeReader reader = make_reader();
+    ASSERT_TRUE(reader.read().connected) << "attaches on a read, which is what drives it";
+
+    TelemetryEvent got[4] = {};
+    ASSERT_EQ(reader.drain_telemetry(got, 4), 4U) << "no more than asked for";
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        EXPECT_EQ(got[i].sequence, i) << "oldest first";
+        EXPECT_EQ(got[i].value, static_cast<std::int64_t>(100 + i));
+        EXPECT_EQ(got[i].timestamp_ns, 1000U + i);
+    }
+    EXPECT_EQ(reader.read().telemetry.queued, 2U);
+    ASSERT_EQ(reader.drain_telemetry(got, 4), 2U) << "what is left";
+    EXPECT_EQ(got[0].sequence, 4U);
+    EXPECT_EQ(got[1].sequence, 5U);
+    EXPECT_EQ(reader.drain_telemetry(got, 4), 0U) << "and then nothing";
+
+    // The room is the RT side's again: the ring that was full takes new events.
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        EXPECT_TRUE(rt.telemetry().try_push(TelemetryEvent{})) << i;
+    }
+    EXPECT_EQ(reader.read().telemetry.dropped, 0U);
+}
+
+TEST_F(ShmBridgeReaderTest, DrainingWithNoRegionOrNothingQueuedTakesNothingAndDoesNotLookForOne) {
+    ShmBridgeReader reader = make_reader();
+    TelemetryEvent got[2]  = {};
+    EXPECT_EQ(reader.drain_telemetry(got, 2), 0U) << "no region yet";
+
+    SharedRegion rt;
+    ASSERT_TRUE(create_rt_region(&rt));
+    EXPECT_EQ(reader.drain_telemetry(got, 2), 0U)
+        << "the region exists but only read() attaches to it, as it is the one that retries";
+    ASSERT_TRUE(reader.read().connected);
+    EXPECT_EQ(reader.drain_telemetry(got, 2), 0U) << "attached, and nothing queued";
+    EXPECT_EQ(reader.drain_telemetry(got, 0), 0U) << "and asking for none takes none";
+}
+
+TEST_F(ShmBridgeReaderTest, DrainingFollowsARestartedRtSideToItsNewRing) {
+    SharedRegion first;
+    ASSERT_TRUE(create_rt_region(&first));
+    first.status().publish(status_of(1, now_));
+    TelemetryEvent e{};
+    e.sequence = 1;
+    ASSERT_TRUE(first.telemetry().try_push(e));
+    ShmBridgeReader reader = make_reader(500, 2000);
+    ASSERT_TRUE(reader.read().has_status);
+    TelemetryEvent got[2] = {};
+    ASSERT_EQ(reader.drain_telemetry(got, 2), 1U);
+
+    // The RT side restarts with a region of its own, and the reader finds it as it does for the
+    // status.
+    first = SharedRegion();
+    SharedRegion::unlink(name_.c_str());
+    SharedRegion second;
+    ASSERT_TRUE(create_rt_region(&second));
+    second.status().publish(status_of(1, now_ + 10 * kSecond));
+    e.sequence = 77;
+    ASSERT_TRUE(second.telemetry().try_push(e));
+    now_ += 10 * kSecond;
+    ASSERT_TRUE(reader.read().has_status);
+    ASSERT_EQ(reader.drain_telemetry(got, 2), 1U);
+    EXPECT_EQ(got[0].sequence, 77U) << "from the new ring";
+}
+
 TEST_F(ShmBridgeReaderTest, FindsTheRegionWhenItAppearsButNotMoreOftenThanTheRetryInterval) {
     ShmBridgeReader reader = make_reader(500);
     EXPECT_FALSE(reader.read().connected);  // first attempt, finds nothing

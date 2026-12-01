@@ -46,10 +46,11 @@ add_executable(webhmi_unit_tests
     unit/test_spsc_ring.cpp
     unit/test_static_loader.cpp
     unit/test_static_site.cpp
+    unit/test_telemetry_pump.cpp
     unit/test_triple_buffer.cpp
     unit/test_version.cpp
     unit/test_ws_support.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::config webhmi::platform webhmi::rt_sim
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::telemetry webhmi::config webhmi::platform webhmi::rt_sim
     webhmi::rt_eval nlohmann_json::nlohmann_json GTest::gtest_main)
 # src/config: the strict reader and the merge are tested on their own, through
 # the private header they have.
