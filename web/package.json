@@ -1,0 +1,34 @@
+{
+  "name": "webhmi-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "The front end of the web HMI. Built here, served as static files by webhmid; Node is for building and testing and is never on the device.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "mock": "node mock/server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build",
+    "package": "vite build && node scripts/precompress.mjs",
+    "check-size": "node scripts/check-size.mjs",
+    "verify": "npm run typecheck && npm test && npm run package && npm run check-size"
+  },
+  "dependencies": {
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "2.10.6",
+    "@testing-library/preact": "3.2.6",
+    "@types/node": "22.19.1",
+    "ajv": "8.20.0",
+    "happy-dom": "20.14.6",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7"
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "initial_gzip_bytes": 51200,
+  "why": "ADR-0003: 50 KB gzip for the initial load (HTML, JavaScript and CSS as sent). Raising it needs a new ADR, not an edit here."
+}
