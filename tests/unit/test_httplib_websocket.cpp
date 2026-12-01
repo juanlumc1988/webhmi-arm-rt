@@ -28,9 +28,12 @@
 
 #include <gtest/gtest.h>
 
+#include "child_process.h"
 #include "tcp_client.h"
 
 using namespace std::chrono_literals;
+using webhmi::testing_support::ChildProcess;
+using webhmi::testing_support::command_for;
 using webhmi::testing_support::TcpClient;
 
 namespace {
@@ -429,4 +432,96 @@ TEST(HttplibWebSocket, StoppingTheServerEndsTheOpenConnections) {
     EXPECT_LT(std::chrono::steady_clock::now() - started, 3s)
         << "it did not hang on the connection";
     EXPECT_TRUE(done.load()) << "the handler was ended, not left reading";
+}
+
+// ---- the generator of load of E7.2, against a server that pushes -------------------------------
+
+namespace {
+
+// Pushes a small message every 20 ms to each connection, until it ends.
+void push_forever(const httplib::Request&, httplib::ws::WebSocket& ws) {
+    ws.set_read_timeout(0, 20000);
+    std::string message;
+    while (ws.is_open()) {
+        const httplib::ws::ReadResult kind = ws.read(message);
+        if (kind == httplib::ws::Fail) {
+            return;
+        }
+        if (!ws.send("tick")) {
+            return;
+        }
+    }
+}
+
+std::string last_number_after(const std::string& text, const std::string& key) {
+    const std::size_t at = text.find("\"" + key + "\":");
+    if (at == std::string::npos) {
+        return "";
+    }
+    const std::size_t from = at + key.size() + 3;
+    return text.substr(from, text.find_first_of(",}", from) - from);
+}
+
+}  // namespace
+
+TEST(WsLoad, OpensTheClientsReadsWhatIsPushedAndSaysSo) {
+    WsServer s(8);
+    s.server.set_websocket_ping_interval(0);
+    s.server.WebSocket("/ws", push_forever);
+    s.start();
+
+    ChildProcess load;
+    ASSERT_TRUE(load.start(command_for(WEBHMI_EMULATOR, WEBHMI_WS_LOAD_PATH,
+                                       {"--url", s.url(), "--clients", "4", "--seconds", "2"})));
+    int code = -99;
+    ASSERT_TRUE(load.wait_exit(30000, &code)) << load.stderr_text();
+    const std::string out = load.stdout_text();
+    EXPECT_EQ(code, 0) << out << load.stderr_text();
+    EXPECT_EQ(last_number_after(out, "connected"), "4") << out;
+    EXPECT_EQ(last_number_after(out, "failed"), "0") << out;
+    EXPECT_EQ(last_number_after(out, "closed_early"), "0") << out;
+    EXPECT_GT(std::stoull(last_number_after(out, "messages")), 40U)
+        << "four clients, each pushed to every 20 ms for two seconds: " << out;
+}
+
+TEST(WsLoad, FailsAndSaysWhichClientsCouldNotConnectWhenNothingListens) {
+    ChildProcess load;
+    ASSERT_TRUE(load.start(
+        command_for(WEBHMI_EMULATOR, WEBHMI_WS_LOAD_PATH,
+                    {"--url", "ws://127.0.0.1:1/ws", "--clients", "3", "--seconds", "1"})));
+    int code = -99;
+    ASSERT_TRUE(load.wait_exit(30000, &code));
+    EXPECT_EQ(code, 1);
+    EXPECT_EQ(last_number_after(load.stdout_text(), "failed"), "3") << load.stdout_text();
+}
+
+TEST(WsLoad, FailsWhenTheServerEndsTheConnectionsBeforeTheEnd) {
+    WsServer s(4);
+    s.server.set_websocket_ping_interval(0);
+    s.server.WebSocket("/ws", [](const httplib::Request&, httplib::ws::WebSocket& ws) {
+        std::this_thread::sleep_for(300ms);
+        ws.close(httplib::ws::CloseStatus::GoingAway, "bye");
+    });
+    s.start();
+    ChildProcess load;
+    ASSERT_TRUE(load.start(command_for(WEBHMI_EMULATOR, WEBHMI_WS_LOAD_PATH,
+                                       {"--url", s.url(), "--clients", "2", "--seconds", "2"})));
+    int code = -99;
+    ASSERT_TRUE(load.wait_exit(30000, &code));
+    EXPECT_EQ(code, 1) << load.stdout_text();
+    EXPECT_EQ(last_number_after(load.stdout_text(), "closed_early"), "2") << load.stdout_text();
+}
+
+TEST(WsLoad, RefusesAWrongCommandLine) {
+    for (const std::vector<std::string>& args : {std::vector<std::string>{},
+                                                 {"--url", "http://x/"},
+                                                 {"--url", "ws://x/", "--clients", "0"},
+                                                 {"--url", "ws://x/", "--seconds", "soon"},
+                                                 {"--bogus", "1"}}) {
+        ChildProcess load;
+        ASSERT_TRUE(load.start(command_for(WEBHMI_EMULATOR, WEBHMI_WS_LOAD_PATH, args)));
+        int code = -99;
+        ASSERT_TRUE(load.wait_exit(10000, &code));
+        EXPECT_EQ(code, 2);
+    }
 }

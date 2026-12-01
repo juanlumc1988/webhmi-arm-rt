@@ -186,6 +186,11 @@ if(WEBHMI_BUILD_SERVER)
     target_link_libraries(webhmi-bench-baseline PRIVATE webhmi_bench_app Threads::Threads)
     webhmi_configure(webhmi-bench-baseline 17)
 
+    # The WebSocket load generator of the RT validation (E7.2): clients that open a URL and read.
+    add_executable(webhmi-ws-load tools/ws_load/main.cpp)
+    target_link_libraries(webhmi-ws-load PRIVATE httplib::httplib Threads::Threads)
+    webhmi_configure(webhmi-ws-load 17)
+
     add_executable(webhmi-bench-httplib tools/server_bench/main.cpp)
     target_compile_definitions(webhmi-bench-httplib PRIVATE WEBHMI_BENCH_HTTPLIB)
     target_link_libraries(webhmi-bench-httplib
