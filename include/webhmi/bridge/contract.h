@@ -300,15 +300,20 @@ LayoutStatus compute_layout(const LayoutParams& params, RegionHeader* header,
 enum class HeaderStatus {
     kOk,
     kTooSmall,             // fewer bytes than a header
-    kBadMagic,             // not a bridge region, or its creator has not finished
+    kNotPublished,         // the magic is still zero: its creator has not finished
+    kBadMagic,             // a magic that is not ours: not a bridge region
     kIncompatibleVersion,  // a different major version
     kBadHeader,            // header or region size disagree with what was mapped
     kBadChannel,           // a channel descriptor that is inconsistent with the contract
 };
 
 // Checks a header read from `region_bytes` of mapped memory, before any channel
-// is touched. Reads `magic` with acquire semantics, pairing with the creator's
-// release store.
+// is touched. Reads `magic` once, with acquire semantics, pairing with the creator's
+// release store, and decides from that read alone whether the region is not published
+// yet (zero: try again) or not ours (anything else that is not kMagic: never right).
+// Two reads, one to judge and one to find out why it failed, would let a creator that
+// publishes in between turn a region that was not ready into one that looks not to be
+// ours, and which nobody retries.
 HeaderStatus validate_header(const RegionHeader& header, std::size_t region_bytes);
 
 const char* to_string(HeaderStatus status);

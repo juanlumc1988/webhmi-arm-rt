@@ -679,7 +679,9 @@ TEST(RtSimulatorProcesses, AWebProcessSeesAndCommandsASimulatorInAnother) {
     ASSERT_GT(pid, 0);
 
     SharedRegion web;
-    ASSERT_TRUE(SharedRegion::attach(name.c_str(), &web, 5000).ok());
+    const OpenResult attached = SharedRegion::attach(name.c_str(), &web, 5000);
+    ASSERT_TRUE(attached.ok()) << to_string(attached.status) << ", errno " << attached.error_number
+                               << ", header " << static_cast<int>(attached.header_status);
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     const auto waiting  = [&](auto condition) {

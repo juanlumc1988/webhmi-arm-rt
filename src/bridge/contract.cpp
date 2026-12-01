@@ -97,7 +97,12 @@ HeaderStatus validate_header(const RegionHeader& header, std::size_t region_byte
     if (region_bytes < sizeof(RegionHeader)) {
         return HeaderStatus::kTooSmall;
     }
-    if (header.magic.load(std::memory_order_acquire) != kMagic) {
+    // One read, and the whole decision is made from it.
+    const std::uint32_t magic = header.magic.load(std::memory_order_acquire);
+    if (magic == 0) {
+        return HeaderStatus::kNotPublished;
+    }
+    if (magic != kMagic) {
         return HeaderStatus::kBadMagic;
     }
     if (header.version_major != kVersionMajor) {
@@ -132,8 +137,10 @@ const char* to_string(HeaderStatus status) {
         return "ok";
     case HeaderStatus::kTooSmall:
         return "region smaller than a header";
+    case HeaderStatus::kNotPublished:
+        return "not published yet (its creator has not finished)";
     case HeaderStatus::kBadMagic:
-        return "bad magic (not a bridge region, or not ready yet)";
+        return "bad magic (not a bridge region)";
     case HeaderStatus::kIncompatibleVersion:
         return "incompatible major version";
     case HeaderStatus::kBadHeader:
