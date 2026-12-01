@@ -53,10 +53,10 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 | D3 | Test framework | E0.1 | **GoogleTest/gmock** (§10 of the document; gmock makes `IHttpServer` fakes easier), fetched with `FetchContent` pinned by tag + verified commit, as in `mirrortest/cmake/MtDependencies.cmake`. Alternative: vendored doctest (`rewind-mcu`, `bitwise-bus`), no network needed in CI. |
 | D4 | Configuration format | (closed) | **Decided: JSON**, the most widely known and used format for web configuration, familiar to the intended audience as well as to the author. One format only: no TOML, no YAML (dropped from the list in §6 of the original document). Parsed with `nlohmann/json` (MIT, header-only, C++11), pinned by tag + verified commit. Standard JSON only, so no comments: the keys are documented in the docs, optionally with a JSON Schema as an editor aid, and an unknown key is an error. The API is JSON as well. |
 | D5 | Front end | E8 | **Decided by [ADR-0003](adr/0003-front-end-framework-and-size-budget.md): Preact 10 + Vite + TypeScript, within a budget of 50 KB gzip for the initial load**, measured (the same page is 0.7 KB in vanilla, 6 KB in Preact, 46 KB in React) and checked by CI. Node only at build/CI time, never on the device (§2). |
-| D6 | SoC / ARM32 vs ARM64 / RT kernel | E7.4, E0.2 | Pending hardware (§12). Meanwhile, primary toolchain **armv7 `arm-linux-gnueabihf`** (the most restrictive case) and aarch64 as secondary. |
+| D6 | SoC / ARM32 vs ARM64 / RT kernel | E7.4, E0.2 | Pending hardware (§12). Meanwhile, primary toolchain **armv7 `arm-linux-gnueabihf`** (the most restrictive case) and aarch64 as secondary. **There is no board and none is expected ([ADR-0006](adr/0006-scope-without-target-hardware.md)): it stays pending and nothing else waits on it.** |
 | D7 | RT↔web transport: shm+SPSC vs non-blocking UNIX socket | E1.6 | Shm+SPSC by default; the socket stays as an alternative if the rate is low, **decided after measuring** with the simulator (E1.5). |
-| D8 | TLS on the device vs termination at a proxy | E6.2 | Decide with CPU/RAM data from the real hardware (§7.3, §8). |
-| D9 | BSP integration (Yocto / Buildroot) | E9 | Pending knowing what the target hardware uses. |
+| D8 | TLS on the device vs termination at a proxy | E6.2 | Decide with CPU/RAM data from the real hardware (§7.3, §8). **Default, with no hardware: termination at a proxy, the daemon listening on loopback only; in-process TLS deferred ([ADR-0006](adr/0006-scope-without-target-hardware.md)).** |
+| D9 | BSP integration (Yocto / Buildroot) | E9 | Pending knowing what the target hardware uses. With no board, E9 is reduced to installation that a host can test ([ADR-0006](adr/0006-scope-without-target-hardware.md)). |
 
 ## 3. Epic map
 
@@ -71,7 +71,7 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 | **E6** Security | Auth, TLS, hardening, audit, fuzzing | 6 | E2, E3 | Medium |
 | **E7** RT validation | cyclictest scripts, load, evaluator, results on hardware | 7 | E1.5 (E7.4 needs hardware) | **High** (depends on hardware) |
 | **E8** Front end | Scaffold, API mock, views, packaging | (in 2) | E0, D5 | Low |
-| **E9** BSP packaging | Yocto/Buildroot recipe, image, versioning | (not in the document) | D9, M3 | Low-medium |
+| **E9** BSP packaging | Installation (`cmake --install`, tarball or `.deb`) and versioning; Yocto/Buildroot recipe only once D9 is known | (not in the document) | D9, M3 | Low-medium |
 
 ### Dependency graph
 
@@ -116,9 +116,9 @@ Each milestone has a verifiable "done when".
 | **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. | done (#10) |
 | **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | next |
 | **M6** | Secure | Auth, limits, hardening and (if D8 requires it) TLS; fuzzing of the request and configuration parsers with no open findings. | |
-| **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** | |
+| **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** | blocked: no board ([ADR-0006](adr/0006-scope-without-target-hardware.md)); procedure and what covers the gap in [`hardware-validation.md`](hardware-validation.md) |
 
-Suggested releases: `0.1.0` after M2, `0.2.0` after M5, `1.0.0` only after M7.
+Suggested releases: `0.1.0` after M2, `0.2.0` after M5, `1.0.0` only after M7. M7 waits for hardware, so every release until then is `0.x` and claims no real-time coexistence (what a release may and may not say is in [`hardware-validation.md`](hardware-validation.md)).
 
 ### Milestone branches and PRs
 
@@ -255,8 +255,8 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | Item | Content | Tests / edge cases |
 |---|---|---|
 | E6.1 | Authentication: a suitable password hash and a session/token with expiry; CSRF, CORS and security headers. | Wrong password, expired token, constant-time comparison. |
-| E6.2 | TLS (OpenSSL or mbedTLS) or proxy termination per D8; certificate management. | Handshake; expired/missing certificate. |
-| E6.3 | systemd hardening: `NoNewPrivileges`, `ProtectSystem`, minimal `CAP_*`, no root. | `systemd-analyze security` with a threshold. |
+| E6.2 | Termination at a proxy per D8, documented with what the daemon needs for it (it listens on loopback only). **In-process TLS (OpenSSL or mbedTLS) and certificate management are deferred**: they need CPU/RAM data from the hardware ([ADR-0006](adr/0006-scope-without-target-hardware.md)). | What the daemon owes the proxy is tested; a handshake test and expired/missing certificates only if TLS comes in. |
+| E6.3 | systemd hardening: `NoNewPrivileges`, `ProtectSystem`, minimal `CAP_*`, no root. Where the CI runner allows it, the units are also started under a real `systemd` and their limits read back. | `systemd-analyze security` with a threshold. |
 | E6.4 | Audit of commands sent to the RT side: **non-blocking** logging (it never holds a thread that serves the RT side) with rotation. | A full audit queue does not slow commands down. |
 | E6.5 | Fuzzing (libFuzzer + ASan/UBSan) of the request, config and WS-message parsers. | Seed corpus under `tests/`. |
 
@@ -267,7 +267,7 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E7.1 | `tests/rt/`: parametrised `cyclictest` scripts (duration, CPUs, deadline), CSV/JSON output and an **evaluator**, with unit tests, that decides pass/fail against a threshold (§7.4). |
 | E7.2 | Load generator: `wrk`/`hey` + an own WebSocket client + a `stress-ng` profile. |
 | E7.3 | Dry run of the harness on a Linux host with an RT kernel or a VM. It debugs the scripts; it **validates nothing** about the product. |
-| E7.4 | Per-profile run on **real hardware** (hours), with results summarised in `docs/benchmarks/<hardware>.md` (raw data stays out of git, see `.gitignore`). **Gate: hardware (D6).** |
+| E7.4 | Per-profile run on **real hardware** (hours), with results summarised in `docs/benchmarks/<hardware>.md` (raw data stays out of git, see `.gitignore`). **Gate: hardware (D6). Not scheduled: there is no board ([ADR-0006](adr/0006-scope-without-target-hardware.md)); the procedure for the day is in [`hardware-validation.md`](hardware-validation.md).** |
 
 ### E8. Front end
 
@@ -280,8 +280,10 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 
 ### E9. BSP packaging (proposed, not in the original document)
 
-Yocto recipe or Buildroot package, size in the image, versioning, third-party
-licence inventory (relevant because of D1). To be detailed once D9 is known.
+Reduced to what a host can test ([ADR-0006](adr/0006-scope-without-target-hardware.md)):
+`cmake --install` rules, a tarball or `.deb` per architecture (armv7 and aarch64), versioning, and a
+third-party licence inventory (relevant because of D1). A Yocto recipe or a Buildroot package, and the
+size in the image, are detailed once D9 is known.
 
 ## 6. What to reuse from other repos
 
@@ -337,6 +339,6 @@ English, it was not modified, except for the repository name in §13 (which also
 | Risk | Mitigation |
 |---|---|
 | Bridge correctness on ARM (weak memory ordering) | Atomics with explicit semantics, TSan in CI, long stress on armv7 under QEMU (caveat: QEMU does not reproduce real reordering; it does not replace a test on the SoC). |
-| All the project's value is demonstrated at M7 and depends on hardware | Harness ready and debugged earlier (E7.1-E7.3); an RT simulator that reproduces the rules of §4.2. |
+| All the project's value is demonstrated at M7 and depends on hardware | Harness ready and debugged earlier (E7.1-E7.3); an RT simulator that reproduces the rules of §4.2. **There is no board: the risk is not mitigated but made visible. M7 is blocked, no release claims real-time coexistence, and what covers each risk meanwhile, and what does not, is in [`hardware-validation.md`](hardware-validation.md) ([ADR-0006](adr/0006-scope-without-target-hardware.md)).** |
 | Changing the HTTP server late | `IHttpServer` + `FakeHttpServer` from E2.1; WS check in E5.1. |
 | Dependencies downloaded at build time (network) | Pinned by tag + verified commit, with an offline mirror as in `mirrortest`. |
