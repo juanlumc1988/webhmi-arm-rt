@@ -16,3 +16,4 @@ roadmap's "Decisions and ADRs" section of the milestone PR lists it.
 | [0004](0004-front-end-delivery.md) | Front end delivery: files on the file system, read once at start | accepted |
 | [0005](0005-http-server-library.md) | HTTP server library: cpp-httplib, with a thread per WebSocket connection to plan for | accepted |
 | [0006](0006-scope-without-target-hardware.md) | Release 1.0.0 without a target board: what it claims and where the limits are written | accepted |
+| [0007](0007-websocket-layer-and-telemetry-pump.md) | The WebSocket layer and the telemetry pump | accepted |
