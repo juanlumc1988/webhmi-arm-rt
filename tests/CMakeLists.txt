@@ -77,15 +77,18 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_httplib_server.cpp
         unit/test_httplib_websocket.cpp
         unit/test_middleware.cpp
+        unit/test_server_bench.cpp
         unit/test_shm_bridge_reader.cpp
         unit/test_static_end_to_end.cpp)
     target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon
-        httplib::httplib)
-    add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim)
+        webhmi_bench_app httplib::httplib)
+    add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim webhmi-bench-httplib webhmi-bench-baseline)
     string(REPLACE ";" "|" WEBHMI_EMULATOR_JOINED "${CMAKE_CROSSCOMPILING_EMULATOR}")
     target_compile_definitions(webhmi_unit_tests PRIVATE
         WEBHMI_DAEMON_PATH="$<TARGET_FILE:webhmid>"
         WEBHMI_RT_SIM_PATH="$<TARGET_FILE:webhmi-rt-sim>"
+        WEBHMI_BENCH_HTTPLIB_PATH="$<TARGET_FILE:webhmi-bench-httplib>"
+        WEBHMI_BENCH_BASELINE_PATH="$<TARGET_FILE:webhmi-bench-baseline>"
         WEBHMI_EMULATOR="${WEBHMI_EMULATOR_JOINED}")
 endif()
 webhmi_configure(webhmi_unit_tests 17)

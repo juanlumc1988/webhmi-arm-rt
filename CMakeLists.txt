@@ -155,6 +155,24 @@ if(WEBHMI_BUILD_SERVER)
     add_executable(webhmid src/daemon/main.cpp)
     target_link_libraries(webhmid PRIVATE webhmi::daemon webhmi::core Threads::Threads)
     webhmi_configure(webhmid 17)
+
+    # The server spike (E5, docs/adr/0005): the same minimal application behind each adapter,
+    # one executable per adapter made from one source, and one with no adapter as the baseline
+    # to subtract. Run by hand through scripts/bench-server.sh; the tests only smoke-test it.
+    add_library(webhmi_bench_app STATIC tools/server_bench/bench_app.cpp)
+    target_include_directories(webhmi_bench_app PUBLIC tools/server_bench)
+    target_link_libraries(webhmi_bench_app PUBLIC webhmi::http)
+    webhmi_configure(webhmi_bench_app 17)
+
+    add_executable(webhmi-bench-baseline tools/server_bench/main.cpp)
+    target_link_libraries(webhmi-bench-baseline PRIVATE webhmi_bench_app Threads::Threads)
+    webhmi_configure(webhmi-bench-baseline 17)
+
+    add_executable(webhmi-bench-httplib tools/server_bench/main.cpp)
+    target_compile_definitions(webhmi-bench-httplib PRIVATE WEBHMI_BENCH_HTTPLIB)
+    target_link_libraries(webhmi-bench-httplib
+        PRIVATE webhmi_bench_app webhmi::http_httplib Threads::Threads)
+    webhmi_configure(webhmi-bench-httplib 17)
 endif()
 
 if(WEBHMI_BUILD_TESTS)
