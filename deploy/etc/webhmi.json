@@ -1,0 +1,4 @@
+{
+  "$schema": "https://raw.githubusercontent.com/juanlumc1988/webhmi-arm-rt/main/docs/config/webhmi-config.schema.json",
+  "frontend": { "static_dir": "/usr/share/webhmi/web" }
+}

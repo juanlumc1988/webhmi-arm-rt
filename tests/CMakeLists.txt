@@ -20,8 +20,9 @@ else()
 endif()
 
 # The tests of what does not need the HTTP server library, built whatever WEBHMI_BUILD_SERVER
-# says: the bridge, the simulator, the configuration, the platform layer, and our own HTTP
-# vocabulary, router and front-end table, none of which includes the library.
+# says: the bridge, the simulator, the configuration, the platform layer, the systemd units of
+# deploy/ against the profiles, and our own HTTP vocabulary, router and front-end table, none of
+# which includes the library.
 add_executable(webhmi_unit_tests
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
@@ -30,6 +31,7 @@ add_executable(webhmi_unit_tests
     unit/test_config_profiles.cpp
     unit/test_config_schema.cpp
     unit/test_config_strict_json.cpp
+    unit/test_deploy_units.cpp
     unit/test_http_fake_server.cpp
     unit/test_http_router.cpp
     unit/test_http_types.cpp
