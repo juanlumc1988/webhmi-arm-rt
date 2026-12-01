@@ -49,7 +49,7 @@ while [ $# -gt 0 ]; do
         --server-cpus) server_cpus=$2; shift 2 ;;
         --load-cpus)   load_cpus=$2; shift 2 ;;
         --json)        json_out=$2; shift 2 ;;
-        --help|-h)     sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --help|-h)     sed -n '6,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
         --*)           echo "bench-server: unknown option '$1'" >&2; exit 2 ;;
         *)             break ;;
     esac
