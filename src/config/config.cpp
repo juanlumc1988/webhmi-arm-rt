@@ -60,8 +60,6 @@ public:
         }
     }
 
-    bool usable() const { return usable_; }
-
     const json* member(const std::string& key) {
         if (!usable_) {
             return nullptr;
