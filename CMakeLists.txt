@@ -93,6 +93,16 @@ target_include_directories(webhmi_config PUBLIC include)
 target_link_libraries(webhmi_config PRIVATE webhmi::bridge nlohmann_json::nlohmann_json)
 webhmi_configure(webhmi_config 17)
 
+# What the web side asks of the operating system for itself (CPUs, scheduling, niceness,
+# limits), behind an interface with a fake, and applying a configuration's settings.
+add_library(webhmi_platform STATIC
+    src/platform/linux_os_resources.cpp
+    src/platform/apply_resources.cpp)
+add_library(webhmi::platform ALIAS webhmi_platform)
+target_include_directories(webhmi_platform PUBLIC include)
+target_link_libraries(webhmi_platform PUBLIC webhmi::config)
+webhmi_configure(webhmi_platform 17)
+
 # The RT-process stand-in: a library, so that tests can drive its loop, and a
 # command that wraps it.
 add_library(webhmi_rt_sim STATIC tools/rt_sim/rt_sim.cpp)
@@ -138,7 +148,8 @@ if(WEBHMI_BUILD_SERVER)
         src/daemon/daemon.cpp)
     add_library(webhmi::daemon ALIAS webhmi_daemon)
     target_link_libraries(webhmi_daemon
-        PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge)
+        PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge webhmi::config
+                webhmi::platform)
     webhmi_configure(webhmi_daemon 17)
 
     add_executable(webhmid src/daemon/main.cpp)

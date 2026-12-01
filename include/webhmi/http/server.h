@@ -30,6 +30,13 @@ struct ServerConfig {
     // internally, but never runs more than this many handlers concurrently.
     std::uint32_t threads = 2;
 
+    // The connections held at once: being served, and accepted and waiting for a thread.
+    // A connection past this is closed as soon as it is accepted, without being read, so
+    // that a burst of clients cannot make the process grow, and so that the number is a
+    // setting that can be tested and not a side effect of the size of a queue. At least
+    // `threads`; start() refuses less.
+    std::uint32_t max_connections = 64;
+
     // Per-connection limits against a client that is slow or malicious.
     std::uint32_t read_timeout_ms  = 5000;  // waiting for the client's bytes
     std::uint32_t write_timeout_ms = 5000;  // waiting for the client to take ours

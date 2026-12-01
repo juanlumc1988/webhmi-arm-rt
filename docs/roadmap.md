@@ -112,8 +112,8 @@ Each milestone has a verifiable "done when".
 | **M0** | Foundations | CI green: GCC and Clang on host, ASan+UBSan, TSan, armv7 build with `ctest` under `qemu-user`. | done (#2) |
 | **M1** | Bridge proven | SPSC and snapshot pass concurrent stress under TSan with no reports; the RT simulator writes and a separate process reads over shm, with correct drop counters and a bounded, measured cost of `push` on the RT side; the command channel saturates by rejecting, never blocking. | done (#3) |
 | **M2** | Hello HMI | A browser shows `/api/v1/status` with data from the RT simulator, and the response validates against OpenAPI; on host and under QEMU. | done (#4-#7) |
-| **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. | next |
-| **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. | |
+| **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. | done (#9) |
+| **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. | next |
 | **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | |
 | **M6** | Secure | Auth, limits, hardening and (if D8 requires it) TLS; fuzzing of the request and configuration parsers with no open findings. | |
 | **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** | |
@@ -227,7 +227,7 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E3.1 | Configuration model + JSON parsing (`nlohmann/json`, D4) + validation, with diagnostics instead of exceptions; optionally a JSON Schema that documents the file for editors (the C++ validation stays authoritative). Pure core, testable on host. | Missing fields, wrong types, ranges, unknown keys (an error, not ignored), comments and trailing commas rejected (strict JSON). |
 | E3.2 | `dedicated`/`shared`/`minimal` profiles as **data** + merge and override. *Golden* tests. | Each profile loads and validates; partial override; nonexistent profile. |
 | E3.3 | `IOsResources` platform layer (affinity, `nice`, policy/priority, `mlock`, `rlimit`) + fake + Linux implementation. | With the fake, the expected call sequence; in CI, real affinity on the runner. |
-| E3.4 | Apply to the server the limits on connections, WebSockets, body, buffers and timeouts. | Connection N+1 rejected; limits per profile. |
+| E3.4 | Apply to the server the limits on connections, WebSockets, body, buffers and timeouts. Done for connections, body and timeouts, and `webhmid` applies the profile to its own process (files, memory, CPUs, policy, `nice`) before it serves; the limits on WebSockets and the telemetry rate are validated and wait for E4, which has the layer to apply them to, and no buffer is configurable yet. | Connection N+1 rejected; limits per profile. |
 | E3.5 | `deploy/`: systemd units per profile (`CPUAffinity=`, `CPUQuota=`, `CPUWeight=`, `MemoryMax=`, `Nice=`, `TasksMax=`, `LimitNOFILE=`), kernel `cmdline` examples and cpuset partition examples (§7.2). | `systemd-analyze verify` in CI on every unit. |
 
 ### E4. WebSocket and telemetry (M5)

@@ -81,6 +81,11 @@ jobs:
       - name: Lint
         run: scripts/lint.sh
 
+      # systemd-analyze verify on every unit of deploy/, failing on any warning (it exits 0 on
+      # an unknown directive). Whether the units agree with the profiles is a unit test.
+      - name: systemd units
+        run: scripts/verify-units.sh
+
   # The front end: Node is for building and testing it, never on the device. `npm ci`
   # installs exactly what the lockfile says and fails if it and package.json differ.
   # The build is held to the size budget of ADR-0003.

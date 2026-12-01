@@ -28,10 +28,17 @@ namespace {
 
 using nlohmann::json;
 
-constexpr std::uint32_t kMaxBodyLimit   = 16U * 1024U * 1024U;
-constexpr std::uint64_t kMinMemoryLimit = std::uint64_t{8} * 1024 * 1024;
-constexpr std::uint64_t kMaxMemoryLimit = std::uint64_t{64} * 1024 * 1024 * 1024;
-constexpr std::size_t kMaxCpus          = 1024;
+constexpr std::uint32_t kMaxBodyLimit = 16U * 1024U * 1024U;
+// What a memory limit has to leave room for. The limit is on the data of the process, which
+// counts the stack of every thread (kThreadStackBytes of address space each, which the daemon
+// sets for its threads itself) and not only the heap: measured on the daemon with stacks of 8 MiB,
+// 24 MiB makes it fail to create its threads and 32 MiB runs it, with two serving threads. So the
+// floor is the stacks of the serving threads, the listening one and the main one (which is
+// counted although the stack of the main thread is not data, as room), and room for the heap.
+constexpr std::uint64_t kHeapAllowance         = std::uint64_t{8} * 1024 * 1024;
+constexpr std::uint64_t kThreadsBesidesServing = 2;  // the one that listens, and the main one
+constexpr std::uint64_t kMaxMemoryLimit        = std::uint64_t{64} * 1024 * 1024 * 1024;
+constexpr std::size_t kMaxCpus                 = 1024;
 
 std::string join(const std::string& parent, const std::string& key) {
     return parent.empty() ? key : parent + "." + key;
@@ -372,7 +379,10 @@ std::vector<Diagnostic> validate(const Config& c) {
     // real-time one, and a negative nice would.
     check.range("resources.nice", c.resources.nice, 0, 19);
     if (c.resources.memory_limit_bytes != 0) {
-        check.range("resources.memory_limit_bytes", c.resources.memory_limit_bytes, kMinMemoryLimit,
+        const std::uint64_t floor =
+            (std::uint64_t{c.server.threads} + kThreadsBesidesServing) * kThreadStackBytes +
+            kHeapAllowance;
+        check.range("resources.memory_limit_bytes", c.resources.memory_limit_bytes, floor,
                     kMaxMemoryLimit);
     }
 
@@ -392,6 +402,10 @@ std::vector<Diagnostic> validate(const Config& c) {
 }
 
 LoadResult load_config(const std::string& text) {
+    return load_config(text, std::string());
+}
+
+LoadResult load_config(const std::string& text, const std::string& profile_override) {
     LoadResult result;
     json doc;
     if (!parse_strict(text, &doc, &result.problems)) {
@@ -421,6 +435,9 @@ LoadResult load_config(const std::string& text) {
         doc.erase("$schema");
     }
 
+    if (!profile_override.empty()) {
+        profile = profile_override;
+    }
     std::string profile_text;
     if (!profile_json(profile, &profile_text)) {
         result.problems.push_back(

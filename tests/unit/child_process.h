@@ -120,6 +120,9 @@ public:
         }
     }
 
+    // The process id while it runs, to read what the system says of it (/proc/<pid>).
+    pid_t pid() const { return pid_; }
+
     bool send_signal(int signal_number) const {
         return pid_ > 0 && ::kill(pid_, signal_number) == 0;
     }

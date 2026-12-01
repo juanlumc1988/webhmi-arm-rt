@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "webhmi configuration",
-  "description": "The configuration file of the web side. Every key is optional: the profile named by `profile` (shared if none) supplies what the file does not say, and an object given for a section changes only the keys it contains. This schema is for editors; the program's own validation is authoritative and also checks what a schema cannot say (the threads and WebSockets must not exceed the connections, a CPU may not be listed twice, a memory limit is 0 or at least 8 MiB, the region name's characters). Point an editor at it with a top-level \"$schema\" key, which the program accepts and ignores.",
+  "description": "The configuration file of the web side. Every key is optional: the profile named by `profile` (shared if none) supplies what the file does not say, and an object given for a section changes only the keys it contains. This schema is for editors; the program's own validation is authoritative and also checks what a schema cannot say (the threads and WebSockets must not exceed the connections, a CPU may not be listed twice, a memory limit is 0 or enough for the stacks of the threads, the region name's characters). Point an editor at it with a top-level \"$schema\" key, which the program accepts and ignores.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -67,7 +67,7 @@
         },
         "scheduler": { "type": "string", "enum": ["other", "batch", "idle"], "description": "Never a real-time policy: the web side must not compete with the real-time one." },
         "nice": { "type": "integer", "minimum": 0, "maximum": 19, "description": "Never negative." },
-        "memory_limit_bytes": { "type": "integer", "minimum": 0, "maximum": 68719476736, "description": "0 for none, otherwise at least 8 MiB. The hard limit is the service manager's (MemoryMax=)." }
+        "memory_limit_bytes": { "type": "integer", "minimum": 0, "maximum": 68719476736, "description": "0 for none, otherwise at least 8 MiB for the stack of each thread (the serving ones, the listening one and the main one) and 8 MiB of heap: (threads + 2) × 8 + 8. The daemon gives its threads stacks of 8 MiB whatever the ulimit of the process, so this is enough; a limit lower than that makes it unable to create its threads. The hard limit is the service manager's (MemoryMax=)." }
       }
     },
     "log": {

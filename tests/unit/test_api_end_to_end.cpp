@@ -83,8 +83,16 @@ TEST(ApiEndToEnd, AnHttpClientSeesWhatTheRtSimulatorIsDoing) {
     EXPECT_TRUE(first["status"]["cycle_count"].is_number_unsigned());
     EXPECT_EQ(first["telemetry"]["capacity"], 1024);
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    const json later = json::parse(http_exchange(server.port(), "GET", "/api/v1/status").body);
+    // Until it has moved, not for a time that is enough on one machine and not on a loaded one.
+    json later;
+    for (int i = 0; i < 500; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        later = json::parse(http_exchange(server.port(), "GET", "/api/v1/status").body);
+        if (later["status"]["cycle_count"].get<std::uint64_t>() >
+            first["status"]["cycle_count"].get<std::uint64_t>()) {
+            break;
+        }
+    }
     EXPECT_GT(later["status"]["cycle_count"].get<std::uint64_t>(),
               first["status"]["cycle_count"].get<std::uint64_t>())
         << "the RT side is running, and the API shows it moving";

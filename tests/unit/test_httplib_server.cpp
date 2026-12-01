@@ -4,10 +4,13 @@
 
 #include "webhmi/http/httplib_server.h"
 
+#include <sys/resource.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -15,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include "child_run.h"
+#include "sanitized.h"  // IWYU pragma: keep
 #include "tcp_client.h"
 #include "webhmi/http/router.h"
 #include "webhmi/http/server.h"
@@ -457,6 +462,119 @@ TEST_F(HttplibServerTest, StartRefusesWhatCannotWorkAndSaysWhy) {
         << "a null error pointer is accepted";
 }
 
+// ---- the cap on connections -----------------------------------------------------------------
+
+namespace {
+
+// A connection that is open and says nothing: it holds a thread while it is being served, or a
+// place in the queue while it waits for one.
+struct IdleConnection {
+    webhmi::testing_support::TcpClient client;
+    bool open(std::uint16_t port) { return client.connect_to(port); }
+};
+
+}  // namespace
+
+TEST_F(HttplibServerTest, TheConnectionAfterTheLimitIsClosedAtOnceAndThoseWithinItAreNot) {
+    ServerConfig c    = config();
+    c.threads         = 2;
+    c.max_connections = 3;
+    c.read_timeout_ms = 5000;  // the idle connections must not time out during the test
+    ASSERT_TRUE(start(c));
+
+    IdleConnection a;
+    IdleConnection b;
+    IdleConnection queued;  // the third: no thread for it, but a place
+    ASSERT_TRUE(a.open(port()));
+    ASSERT_TRUE(b.open(port()));
+    ASSERT_TRUE(queued.open(port()));
+    // Let the server accept all three before the fourth arrives.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    IdleConnection over;
+    ASSERT_TRUE(over.open(port())) << "the system accepts it; the server is what refuses";
+    EXPECT_TRUE(over.client.peer_closes_within(1500)) << "connection N+1 is closed, not served";
+
+    EXPECT_FALSE(a.client.peer_closes_within(200)) << "the ones within the limit are left alone";
+    EXPECT_FALSE(b.client.peer_closes_within(200));
+    EXPECT_FALSE(queued.client.peer_closes_within(200));
+}
+
+TEST_F(HttplibServerTest, WhenAConnectionEndsItsPlaceIsFreeForTheNext) {
+    ServerConfig c    = config();
+    c.threads         = 2;
+    c.max_connections = 2;
+    c.read_timeout_ms = 5000;
+    ASSERT_TRUE(start(c));
+
+    IdleConnection a;
+    IdleConnection b;
+    ASSERT_TRUE(a.open(port()));
+    ASSERT_TRUE(b.open(port()));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    IdleConnection refused;
+    ASSERT_TRUE(refused.open(port()));
+    EXPECT_TRUE(refused.client.peer_closes_within(1500));
+
+    a.client.close();  // one place is free now
+    EXPECT_TRUE(answers_soon(port(), 3000)) << "the next one is served";
+}
+
+TEST_F(HttplibServerTest, TheCountDoesNotLeakOverManyConnections) {
+    ServerConfig c = config();
+    c.threads      = 1;
+    c.max_connections =
+        2;  // not 1: a connection that has had its answer is a moment from being closed
+    c.idle_timeout_ms = 0;  // one request per connection
+    ASSERT_TRUE(start(c));
+    // A leak of even one place per connection would refuse every connection after the second.
+    for (int i = 0; i < 200; ++i) {
+        const auto r = http_exchange(port(), "GET", "/ping");
+        ASSERT_EQ(r.status, 200) << "connection " << i;
+    }
+}
+
+TEST_F(HttplibServerTest, ABurstAboveTheLimitIsShedAndWhatIsLetInIsServedAndNothingIsLeftOver) {
+    ServerConfig c    = config();
+    c.threads         = 2;
+    c.max_connections = 4;
+    c.idle_timeout_ms = 0;
+    ASSERT_TRUE(start(c));
+
+    std::atomic<int> served{0};
+    std::atomic<int> refused{0};
+    std::vector<std::thread> clients;
+    clients.reserve(16);
+    for (int i = 0; i < 16; ++i) {
+        clients.emplace_back([&] {
+            const auto r = http_exchange(port(), "GET", "/work");  // 20 ms in the handler
+            (r.status == 200 ? served : refused)++;
+        });
+    }
+    for (auto& t : clients) {
+        t.join();
+    }
+    EXPECT_EQ(served + refused, 16) << "every client got an answer or was shut out; none hung";
+    EXPECT_GE(served.load(), 4) << "at least those that fit";
+    EXPECT_LE(max_in_flight_.load(), 2) << "and never more handlers than threads";
+    EXPECT_TRUE(answers_soon(port())) << "and afterwards it answers, nothing is stuck counted";
+}
+
+TEST_F(HttplibServerTest, ALimitBelowTheThreadsIsRefusedAndEqualIsAccepted) {
+    std::string error;
+    const auto ok     = [](const Request&) { return Response(); };
+    ServerConfig c    = config();
+    c.threads         = 4;
+    c.max_connections = 3;
+    EXPECT_FALSE(server_.start(c, ok, &error));
+    EXPECT_NE(error.find("max_connections (3)"), std::string::npos) << error;
+    EXPECT_FALSE(server_.running());
+
+    c.max_connections = 4;
+    EXPECT_TRUE(server_.start(c, ok, &error)) << error;
+}
+
 TEST_F(HttplibServerTest, APortAlreadyTakenIsReportedNotHidden) {
     ASSERT_TRUE(start(config()));
     HttplibServer second;
@@ -498,8 +616,67 @@ TEST_F(HttplibServerTest, StoppingWaitsForARequestInProgress) {
     std::atomic<int> status{0};
     std::thread client(
         [&] { status = http_exchange(port(), "GET", "/work", "", "", 5000).status; });
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // let the request in
+    // Stop only once the handler has been entered: a pause long enough "to let the request in"
+    // is not long enough on a loaded machine or under an emulator, and the test would then
+    // be about a request that never arrived.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (max_in_flight_.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_GE(max_in_flight_.load(), 1) << "the request never reached the handler";
     server_.stop();
     client.join();
     EXPECT_EQ(status.load(), 200) << "a request that was being served is finished, not cut off";
+}
+
+// The threads of the pool are made by the library when it is made, and what a configuration can
+// set (a limit on memory, on tasks) can leave the process unable to give them. That is an error
+// start() reports, not an exception thrown in a thread nobody catches in, which ends the process
+// with no word of why: found when a memory limit at the floor, which assumed a stack of 8 MiB,
+// met a process whose stacks were 16.
+TEST_F(HttplibServerTest, AProcessThatCannotGiveItThreadsGetsAnErrorNotAnAbort) {
+#if defined(WEBHMI_SANITIZED)
+    GTEST_SKIP() << "a sanitizer's shadow memory is counted against the limit";
+#endif
+#ifdef WEBHMI_EMULATED
+    GTEST_SKIP() << "qemu-user accepts a data limit and does not apply it";
+#endif
+    EXPECT_EQ(webhmi::testing_support::in_child([] {
+                  // A little over what this process already has, and far less than 64 stacks.
+                  std::uint64_t used_kib = 0;
+                  std::ifstream status("/proc/self/status");
+                  for (std::string line; std::getline(status, line);) {
+                      if (line.compare(0, 7, "VmData:") == 0) {
+                          used_kib = std::strtoull(line.c_str() + 7, nullptr, 10);
+                          break;
+                      }
+                  }
+                  if (used_kib == 0) {
+                      return 21;
+                  }
+                  rlimit limit;
+                  limit.rlim_cur = limit.rlim_max =
+                      static_cast<rlim_t>((used_kib + 512) * std::uint64_t{1024});
+                  if (::setrlimit(RLIMIT_DATA, &limit) != 0) {
+                      return 22;
+                  }
+
+                  // More threads than the stacks glibc keeps from the threads that ended in this
+                  // process before the fork (it reuses them without asking for memory).
+                  HttplibServer server;
+                  ServerConfig c    = config();
+                  c.threads         = 64;
+                  c.max_connections = 64;
+                  std::string error;
+                  const bool started = server.start(
+                      c, [](const Request&) { return Response::json(200, "{}"); }, &error);
+                  if (started) {
+                      return 10;  // it should not have had the threads
+                  }
+                  if (error.find("cannot create") == std::string::npos) {
+                      return 11;
+                  }
+                  return server.running() ? 12 : 0;
+              }),
+              0);
 }

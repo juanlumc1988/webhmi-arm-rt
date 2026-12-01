@@ -256,14 +256,14 @@ OpenResult SharedRegion::attach_once(const char* name, SharedRegion* out) {
     const auto* header         = static_cast<const RegionHeader*>(base);
     const HeaderStatus verdict = validate_header(*header, static_cast<std::size_t>(size));
     if (verdict != HeaderStatus::kOk) {
-        // A zero magic is a creator that is still initialising; anything else
-        // that fails is not a region of ours. Decided before unmapping: the
-        // header is gone afterwards.
-        const bool not_ready = verdict == HeaderStatus::kBadMagic &&
-                               header->magic.load(std::memory_order_relaxed) == 0;
+        // A magic that is still zero is a creator that is still initialising, and the caller
+        // is to try again; anything else that fails is not a region of ours. The verdict says
+        // which from one read of the magic: reading it again here to find out is how a creator
+        // that publishes in between made a region that was not ready fail for good.
         ::munmap(base, static_cast<std::size_t>(size));
-        return not_ready ? failure(OpenStatus::kNotReady)
-                         : failure(OpenStatus::kInvalidRegion, 0, verdict);
+        return verdict == HeaderStatus::kNotPublished
+                   ? failure(OpenStatus::kNotReady)
+                   : failure(OpenStatus::kInvalidRegion, 0, verdict);
     }
 
     SharedRegion region;

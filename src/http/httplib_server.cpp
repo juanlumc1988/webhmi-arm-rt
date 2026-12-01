@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <ctime>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -25,11 +26,6 @@ namespace webhmi {
 namespace http {
 
 namespace {
-
-// Connections accepted but not yet being served wait in a queue per worker
-// thread; past it, connections are closed. Bounded, so a burst cannot make the
-// process grow without limit.
-constexpr std::size_t kQueuedConnectionsPerThread = 8;
 
 // The longest path (as the library decodes it) that is passed on. The library's
 // own routing refuses to match a path longer than this, and what it does then is
@@ -80,6 +76,43 @@ void fill(const Response& in, httplib::Response* out) {
     out->body = in.body;
 }
 
+// The threads that serve, with a cap on the connections held. The library's own pool bounds
+// only how many wait for a thread, which makes the number of connections it takes the
+// number of threads plus the size of a queue; this one counts the connections themselves,
+// from the moment one is accepted until it is closed, so that the configured number is the
+// number: the next one is refused, and the library closes it.
+class CappedPool final : public httplib::TaskQueue {
+public:
+    CappedPool(std::size_t threads, std::size_t max_connections)
+        : pool_(threads), max_connections_(max_connections) {}
+
+    bool enqueue(std::function<void()> serve) override {
+        if (open_.fetch_add(1) >= max_connections_) {
+            open_.fetch_sub(1);
+            return false;
+        }
+        const bool queued = pool_.enqueue([this, serve = std::move(serve)] {
+            serve();
+            open_.fetch_sub(1);
+        });
+        if (!queued) {
+            open_.fetch_sub(1);
+        }
+        return queued;
+    }
+
+    // Joins the threads even if the library never took the pool over (it was made, and then the
+    // listening thread could not be). A joinable std::thread destroyed ends the process.
+    ~CappedPool() override { pool_.shutdown(); }
+
+    void shutdown() override { pool_.shutdown(); }
+
+private:
+    httplib::ThreadPool pool_;  // unbounded queue: the cap above bounds it
+    const std::size_t max_connections_;
+    std::atomic<std::size_t> open_{0};
+};
+
 }  // namespace
 
 struct HttplibServer::Impl {
@@ -111,14 +144,33 @@ bool HttplibServer::start(const ServerConfig& config, Dispatcher dispatcher, std
     if (config.threads == 0) {
         return fail("at least one thread is needed");
     }
+    if (config.max_connections < config.threads) {
+        return fail("max_connections (" + std::to_string(config.max_connections) +
+                    ") is less than the threads (" + std::to_string(config.threads) +
+                    "): not every thread could have a connection");
+    }
 
-    auto impl                 = std::make_unique<Impl>();
-    httplib::Server& server   = impl->server;
-    const std::size_t threads = config.threads;
+    auto impl                         = std::make_unique<Impl>();
+    httplib::Server& server           = impl->server;
+    const std::size_t threads         = config.threads;
+    const std::size_t max_connections = config.max_connections;
 
-    server.new_task_queue = [threads] {
-        return new httplib::ThreadPool(threads, 0, threads * kQueuedConnectionsPerThread);
-    };
+    // The pool is made here, in the thread that called start(), and handed to the library when
+    // it asks for it. The library asks from the thread it listens in, and the pool makes its
+    // threads when it is made: if the system will not give them (a limit on the memory or on
+    // the tasks of the process, which is what a configuration can set), the exception would be
+    // thrown in a thread nobody catches in and end the process, with no word of why. Made
+    // here, it is an error that start() reports.
+    std::unique_ptr<CappedPool> pool;
+    try {
+        pool = std::make_unique<CappedPool>(threads, max_connections);
+    } catch (const std::exception& e) {
+        return fail(std::string("cannot create the ") + std::to_string(threads) +
+                    " serving threads: " + e.what() +
+                    " (the process may be limited in memory or in tasks)");
+    }
+    const auto handed     = std::make_shared<std::unique_ptr<CappedPool>>(std::move(pool));
+    server.new_task_queue = [handed] { return handed->release(); };
     server.set_read_timeout(std::chrono::milliseconds(config.read_timeout_ms));
     server.set_write_timeout(std::chrono::milliseconds(config.write_timeout_ms));
     // The library counts the keep-alive timeout in whole seconds, and its
@@ -210,11 +262,16 @@ bool HttplibServer::start(const ServerConfig& config, Dispatcher dispatcher, std
     }
     impl->port = static_cast<std::uint16_t>(bound);
 
-    Impl* raw      = impl.get();
-    impl->listener = std::thread([raw] {
-        raw->server.listen_after_bind();
-        raw->listener_returned.store(true);
-    });
+    Impl* raw = impl.get();
+    try {
+        impl->listener = std::thread([raw] {
+            raw->server.listen_after_bind();
+            raw->listener_returned.store(true);
+        });
+    } catch (const std::exception& e) {
+        return fail(std::string("cannot create the listening thread: ") + e.what() +
+                    " (the process may be limited in memory or in tasks)");
+    }
 
     // Return once it is listening. wait_until_ready() would hang if listen
     // failed at once, so look for both outcomes.

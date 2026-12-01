@@ -3,6 +3,7 @@
 // real-time workloads.
 
 #include "rt_sim/rt_sim.h"
+#include "sanitized.h"  // IWYU pragma: keep
 
 #include <sched.h>
 #include <sys/resource.h>
@@ -42,13 +43,6 @@ using namespace webhmi::rt_sim;  // NOLINT(google-build-using-namespace)
 // and the two tests that need the counter are skipped. The ordinary builds, in
 // debug and optimised, run them.
 // ---------------------------------------------------------------------------
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-#define WEBHMI_SANITIZED 1
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-#define WEBHMI_SANITIZED 1
-#endif
-#endif
 
 namespace {
 
@@ -679,7 +673,9 @@ TEST(RtSimulatorProcesses, AWebProcessSeesAndCommandsASimulatorInAnother) {
     ASSERT_GT(pid, 0);
 
     SharedRegion web;
-    ASSERT_TRUE(SharedRegion::attach(name.c_str(), &web, 5000).ok());
+    const OpenResult attached = SharedRegion::attach(name.c_str(), &web, 5000);
+    ASSERT_TRUE(attached.ok()) << to_string(attached.status) << ", errno " << attached.error_number
+                               << ", header " << static_cast<int>(attached.header_status);
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     const auto waiting  = [&](auto condition) {

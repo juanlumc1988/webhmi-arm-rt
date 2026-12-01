@@ -127,7 +127,29 @@ TEST(BridgeContractValidate, RegionNotYetPublishedIsNotReady) {
     RegionHeader h;
     std::size_t total = 0;
     ASSERT_EQ(compute_layout(LayoutParams(), &h, &total), LayoutStatus::kOk);
-    EXPECT_EQ(validate_header(h, total), HeaderStatus::kBadMagic);
+    EXPECT_EQ(validate_header(h, total), HeaderStatus::kNotPublished);
+}
+
+// "Not published" and "not ours" are told apart by the one read of the magic, so that no
+// timing of a creator can turn the first into the second: a zero is the first whatever else
+// is in the header (a region that was just sized is all zeros), and any other magic is the
+// second, whatever else is in it.
+TEST(BridgeContractValidate, TheMagicAloneSaysNotPublishedOrNotOurs) {
+    RegionHeader h{};  // zeros, as an object that has just been sized reads
+    EXPECT_EQ(validate_header(h, sizeof(h)), HeaderStatus::kNotPublished) << "all zeros";
+
+    std::size_t total = 0;
+    ASSERT_EQ(compute_layout(LayoutParams(), &h, &total), LayoutStatus::kOk);
+    h.header_bytes = 7;  // wrong, and no matter: it was not published
+    EXPECT_EQ(validate_header(h, total), HeaderStatus::kNotPublished);
+
+    for (const std::uint32_t magic : {1U, kMagic ^ 1U, 0xFFFFFFFFU, kMagic << 1}) {
+        h.magic.store(magic);
+        EXPECT_EQ(validate_header(h, total), HeaderStatus::kBadMagic) << magic;
+    }
+    h.magic.store(kMagic);
+    EXPECT_NE(validate_header(h, total), HeaderStatus::kNotPublished);
+    EXPECT_NE(validate_header(h, total), HeaderStatus::kBadMagic);
 }
 
 TEST(BridgeContractValidate, AcceptsANewerMinorVersionAndUsedReservedWords) {
@@ -164,7 +186,7 @@ struct Mutation {
 TEST(BridgeContractValidate, RejectsEachInconsistencyForTheRightReason) {
     const Mutation cases[] = {
         {"magic", [](RegionHeader& h) { h.magic.store(kMagic ^ 1U); }, HeaderStatus::kBadMagic, 0},
-        {"zero magic", [](RegionHeader& h) { h.magic.store(0); }, HeaderStatus::kBadMagic, 0},
+        {"zero magic", [](RegionHeader& h) { h.magic.store(0); }, HeaderStatus::kNotPublished, 0},
         {"older major",
          [](RegionHeader& h) { h.version_major = static_cast<std::uint16_t>(kVersionMajor - 1); },
          HeaderStatus::kIncompatibleVersion, 0},
@@ -216,9 +238,13 @@ TEST(BridgeContractValidate, RejectsEachInconsistencyForTheRightReason) {
 }
 
 TEST(BridgeContractValidate, EveryStatusHasADistinctDescription) {
-    const HeaderStatus all[] = {HeaderStatus::kOk,        HeaderStatus::kTooSmall,
-                                HeaderStatus::kBadMagic,  HeaderStatus::kIncompatibleVersion,
-                                HeaderStatus::kBadHeader, HeaderStatus::kBadChannel};
+    const HeaderStatus all[] = {HeaderStatus::kOk,
+                                HeaderStatus::kTooSmall,
+                                HeaderStatus::kNotPublished,
+                                HeaderStatus::kBadMagic,
+                                HeaderStatus::kIncompatibleVersion,
+                                HeaderStatus::kBadHeader,
+                                HeaderStatus::kBadChannel};
     std::set<std::string> seen;
     for (const HeaderStatus s : all) {
         const std::string text = to_string(s);

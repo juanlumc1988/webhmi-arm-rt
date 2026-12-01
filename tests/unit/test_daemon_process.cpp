@@ -8,7 +8,9 @@
 // side to an HTTP client.
 
 #include <netinet/in.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
@@ -18,13 +20,18 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include "child_process.h"
+#include "sanitized.h"  // IWYU pragma: keep
 #include "tcp_client.h"
 #include "temp_tree.h"
 #include "webhmi/core/version.h"
@@ -79,6 +86,62 @@ int run_to_exit(const std::vector<std::string>& arguments, std::string* out, std
     *out = child.stdout_text();
     *err = child.stderr_text();
     return code;
+}
+
+// What the system says of each thread of a process: its niceness and its scheduling policy
+// (SCHED_OTHER 0, SCHED_BATCH 3, SCHED_IDLE 5), from /proc/<pid>/task/<tid>/stat. Each is the
+// thread's own, which is why they are read for every thread and not for the process.
+struct ThreadState {
+    int tid    = 0;
+    int nice   = 0;
+    int policy = 0;
+};
+
+std::vector<ThreadState> threads_of(pid_t pid) {
+    std::vector<ThreadState> threads;
+    std::error_code ec;
+    for (const auto& entry :
+         std::filesystem::directory_iterator("/proc/" + std::to_string(pid) + "/task", ec)) {
+        std::ifstream stat(entry.path() / "stat");
+        std::string line;
+        if (!std::getline(stat, line)) {
+            continue;  // the thread ended meanwhile
+        }
+        // "tid (comm) state ppid ...": comm can hold spaces and parentheses, so the fields are
+        // counted from the last ')'. After it, state is field 3: nice is field 19, policy 41.
+        const std::size_t close = line.rfind(')');
+        if (close == std::string::npos) {
+            continue;
+        }
+        std::istringstream rest(line.substr(close + 1));
+        std::vector<std::string> fields;
+        for (std::string field; rest >> field;) {
+            fields.push_back(field);
+        }
+        if (fields.size() < 39) {
+            continue;
+        }
+        ThreadState thread;
+        thread.tid    = std::stoi(entry.path().filename().string());
+        thread.nice   = std::stoi(fields[16]);
+        thread.policy = std::stoi(fields[38]);
+        threads.push_back(thread);
+    }
+    return threads;
+}
+
+// The current soft limit of the process, from /proc/<pid>/limits ("Max data size  N  N  bytes").
+std::uint64_t soft_limit_of(pid_t pid, const std::string& name) {
+    std::ifstream limits("/proc/" + std::to_string(pid) + "/limits");
+    for (std::string line; std::getline(limits, line);) {
+        if (line.compare(0, name.size(), name) == 0) {
+            std::istringstream fields(line.substr(name.size()));
+            std::string soft;
+            fields >> soft;
+            return soft == "unlimited" ? UINT64_MAX : std::stoull(soft);
+        }
+    }
+    return 0;
 }
 
 // A socket that listens on an ephemeral loopback port, to make that port taken.
@@ -309,8 +372,16 @@ TEST(DaemonProcess, ShowsWhatTheRtProcessDoesAndFollowsItsRestarts) {
         const std::uint64_t cycles = first["status"]["cycle_count"].get<std::uint64_t>();
         EXPECT_GT(first["telemetry"]["capacity"].get<int>(), 0);
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        const json later = json::parse(http_exchange(port, "GET", "/api/v1/status").body);
+        // Until it has advanced, not for a time that is enough on one machine and not on a
+        // loaded one or under an emulator.
+        json later;
+        for (int i = 0; i < 500; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            later = json::parse(http_exchange(port, "GET", "/api/v1/status").body);
+            if (later["status"]["cycle_count"].get<std::uint64_t>() > cycles) {
+                break;
+            }
+        }
         EXPECT_GT(later["status"]["cycle_count"].get<std::uint64_t>(), cycles)
             << "the RT process is running and the API shows it advance";
 
@@ -335,4 +406,304 @@ TEST(DaemonProcess, ShowsWhatTheRtProcessDoesAndFollowsItsRestarts) {
     daemon.send_signal(SIGTERM);
     EXPECT_TRUE(daemon.wait_exit(kStopMs, &code));
     EXPECT_EQ(code, 0);
+}
+
+// ---- the configuration: a profile, a file over it, the options over the file ----------------
+
+namespace {
+
+json print_config(const std::vector<std::string>& arguments, std::string* err = nullptr) {
+    std::vector<std::string> args = arguments;
+    args.emplace_back("--print-config");
+    std::string out;
+    std::string error;
+    const int code = run_to_exit(args, &out, &error);
+    if (err != nullptr) {
+        *err = error;
+    }
+    EXPECT_EQ(code, 0) << error;
+    EXPECT_EQ(out.find("listening"), std::string::npos) << "--print-config does not start it";
+    return json::parse(out, nullptr, false);
+}
+
+}  // namespace
+
+TEST(DaemonProcessConfig, APrintedConfigurationIsTheProfileAsItIs) {
+    const json shared = print_config({});
+    ASSERT_TRUE(shared.is_object());
+    EXPECT_EQ(shared["profile"], "shared") << "the default";
+    EXPECT_EQ(shared["server"]["threads"], 2);
+    EXPECT_EQ(shared["resources"]["nice"], 10);
+
+    const json minimal = print_config({"--profile", "minimal"});
+    EXPECT_EQ(minimal["profile"], "minimal");
+    EXPECT_EQ(minimal["server"]["threads"], 1);
+    EXPECT_EQ(minimal["server"]["max_connections"], 4);
+    EXPECT_EQ(minimal["resources"]["scheduler"], "batch");
+    EXPECT_EQ(minimal["resources"]["nice"], 19);
+    EXPECT_EQ(minimal["log"]["level"], "warn");
+}
+
+TEST(DaemonProcessConfig, TheFileGoesOverTheProfileAndTheOptionsOverTheFile) {
+    const TempTree tree;
+    TempTree::write(tree.outside(), "webhmi.json",
+                    R"({"profile": "minimal", "server": {"port": 9090}, )"
+                    R"("resources": {"cpu_affinity": [0]}})");
+    const std::string file = (tree.outside() / "webhmi.json").string();
+
+    const json from_file = print_config({"--config", file});
+    EXPECT_EQ(from_file["profile"], "minimal") << "the file names the profile";
+    EXPECT_EQ(from_file["server"]["port"], 9090);
+    EXPECT_EQ(from_file["server"]["threads"], 1) << "what the file does not say is the profile's";
+    EXPECT_EQ(from_file["resources"]["cpu_affinity"], json::array({0}));
+
+    const json named = print_config({"--config", file, "--profile", "dedicated"});
+    EXPECT_EQ(named["profile"], "dedicated") << "--profile wins over the file's";
+    EXPECT_EQ(named["server"]["threads"], 4);
+    EXPECT_EQ(named["server"]["port"], 9090) << "but the rest of the file still applies";
+
+    const json overridden = print_config({"--config", file, "--port", "7070", "--threads", "1"});
+    EXPECT_EQ(overridden["server"]["port"], 7070) << "an option wins over the file";
+    EXPECT_EQ(overridden["server"]["threads"], 1);
+}
+
+TEST(DaemonProcessConfig, WhatIsPrintedCanBeReadBackAndGivesTheSameConfiguration) {
+    const TempTree tree;
+    const json first = print_config({"--profile", "dedicated", "--port", "0", "--auth", "none"});
+    TempTree::write(tree.outside(), "printed.json", first.dump());
+    const json again = print_config({"--config", (tree.outside() / "printed.json").string()});
+    EXPECT_EQ(again, first);
+}
+
+TEST(DaemonProcessConfig, ABadFileIsExit1WithTheProblemsOfEachRoundAndNeverListens) {
+    const TempTree tree;
+    // Reading: a key that is not known, a value of the wrong type, a nice that is not a number.
+    TempTree::write(tree.outside(), "read.json",
+                    R"({"server": {"thread": 4, "port": "80"}, "resources": {"nice": "low"}})");
+    std::string out;
+    std::string err;
+    EXPECT_EQ(run_to_exit({"--config", (tree.outside() / "read.json").string()}, &out, &err), 1);
+    EXPECT_NE(err.find("cannot start"), std::string::npos) << err;
+    EXPECT_NE(err.find("server.thread"), std::string::npos) << err;
+    EXPECT_NE(err.find("server.port"), std::string::npos) << err;
+    EXPECT_NE(err.find("resources.nice"), std::string::npos) << "all of the round: " << err;
+    EXPECT_EQ(out.find("listening"), std::string::npos);
+
+    // Once it reads: the ranges and what contradicts what, together.
+    TempTree::write(tree.outside(), "range.json",
+                    R"({"server": {"threads": 0, "max_connections": 100000}, )"
+                    R"("resources": {"nice": 20}})");
+    EXPECT_EQ(run_to_exit({"--config", (tree.outside() / "range.json").string()}, &out, &err), 1);
+    EXPECT_NE(err.find("server.threads"), std::string::npos) << err;
+    EXPECT_NE(err.find("server.max_connections"), std::string::npos) << err;
+    EXPECT_NE(err.find("resources.nice"), std::string::npos) << err;
+    EXPECT_EQ(err.find("server.thread:"), std::string::npos) << "the first round is gone";
+    EXPECT_EQ(out.find("listening"), std::string::npos);
+}
+
+TEST(DaemonProcessConfig, AFileThatIsNotThereAndAProfileThatDoesNotExistAreExit1) {
+    std::string out;
+    std::string err;
+    EXPECT_EQ(run_to_exit({"--config", "/nonexistent/webhmi.json"}, &out, &err), 1);
+    EXPECT_NE(err.find("/nonexistent/webhmi.json"), std::string::npos) << err;
+
+    EXPECT_EQ(run_to_exit({"--profile", "turbo"}, &out, &err), 1);
+    EXPECT_NE(err.find("turbo"), std::string::npos) << err;
+    EXPECT_EQ(out.find("listening"), std::string::npos);
+}
+
+TEST(DaemonProcessConfig, AnOptionThatContradictsTheProfileIsRefusedNotQuietlyClamped) {
+    std::string out;
+    std::string err;
+    // The minimal profile holds 4 connections: 8 threads cannot be served by them.
+    EXPECT_EQ(run_to_exit({"--profile", "minimal", "--threads", "8"}, &out, &err), 1);
+    EXPECT_NE(err.find("server.threads"), std::string::npos) << err;
+    EXPECT_NE(err.find("max_connections"), std::string::npos) << err;
+}
+
+// ---- the profile, put into effect on the real process -----------------------------------------
+
+TEST(DaemonProcessResources, TheProfileIsInEffectOnTheMainThreadAndOnTheThreadsOfTheServer) {
+#ifdef WEBHMI_EMULATED
+    GTEST_SKIP() << "under qemu-user the threads of the emulator, which start first, are the ones "
+                    "that /proc shows";
+#endif
+    const struct {
+        const char* profile;
+        int nice;
+        int policy;
+        bool says_so;  // its log level shows what was applied
+    } cases[] = {{"shared", 10, 0, true}, {"minimal", 19, 3, false}};
+    for (const auto& c : cases) {
+        ChildProcess daemon;
+        ASSERT_TRUE(daemon.start(
+            daemon_command({"--profile", c.profile, "--port", "0", "--region", unique_region()})))
+            << c.profile;
+        ASSERT_NE(port_of(&daemon), 0) << c.profile << ": " << daemon.stderr_text();
+
+        const std::vector<ThreadState> threads = threads_of(daemon.pid());
+        // The main thread, the one that listens and each serving thread: at least the main one
+        // and the serving ones, which are made after the settings are applied.
+        const std::size_t serving    = c.nice == 10 ? 2 : 1;
+        std::size_t with_the_profile = 0;
+        for (const ThreadState& t : threads) {
+            if (t.nice == c.nice && t.policy == c.policy) {
+                ++with_the_profile;
+            }
+            if (t.tid == daemon.pid()) {
+                EXPECT_EQ(t.nice, c.nice) << c.profile << ": main thread";
+                EXPECT_EQ(t.policy, c.policy) << c.profile << ": main thread";
+            }
+#ifndef WEBHMI_SANITIZED
+            EXPECT_EQ(t.nice, c.nice) << c.profile << ": thread " << t.tid;
+            EXPECT_EQ(t.policy, c.policy) << c.profile << ": thread " << t.tid;
+#endif
+        }
+        EXPECT_GE(with_the_profile, 1 + serving)
+            << c.profile << ": the settings are applied before the threads of the server exist";
+
+        const std::string err = daemon.stderr_text();
+        EXPECT_EQ(err.find("applied: nice " + std::to_string(c.nice)) != std::string::npos,
+                  c.says_so)
+            << c.profile << ": " << err;
+        EXPECT_EQ(soft_limit_of(daemon.pid(), "Max open files"),
+                  c.nice == 10 ? 16U + 64U : 4U + 64U)
+            << c.profile << ": the connections of the profile and the room the process needs";
+
+        daemon.send_signal(SIGTERM);
+        int code = -99;
+        EXPECT_TRUE(daemon.wait_exit(kStopMs, &code));
+        EXPECT_EQ(code, 0);
+    }
+}
+
+TEST(DaemonProcessResources, ACpuThatIsNotThereIsExit1AndItNeverListens) {
+    const TempTree tree;
+    TempTree::write(tree.outside(), "cpu.json", R"({"resources": {"cpu_affinity": [1023]}})");
+    std::string out;
+    std::string err;
+    EXPECT_EQ(run_to_exit({"--config", (tree.outside() / "cpu.json").string(), "--port", "0",
+                           "--region", unique_region()},
+                          &out, &err),
+              1);
+    EXPECT_NE(err.find("cannot apply the resource settings"), std::string::npos) << err;
+    EXPECT_NE(err.find("CPUs 1023"), std::string::npos) << err;
+    EXPECT_EQ(out.find("listening"), std::string::npos)
+        << "asked to leave the real-time side its CPUs and unable to, it does not run as if it had";
+}
+
+// The floor of the memory limit is made of the stacks of the threads, 8 MiB each, and the daemon
+// sets that size itself. It did not, once: the stacks were whatever `ulimit -s` the process had
+// (glibc reads it when the process starts), and on a machine whose limit was 16 MiB the minimal
+// profile at its floor aborted creating its threads, which is what CI found. So the same daemon
+// is started with the limit it was given and with a stack limit of 64 MiB, and at the floor it
+// must run in both.
+TEST(DaemonProcessResources, AMemoryLimitAtTheFloorStillRunsTheDaemonWhateverTheStackLimit) {
+#if defined(WEBHMI_EMULATED) || defined(WEBHMI_SANITIZED)
+    GTEST_SKIP() << "the emulator's and the sanitizer's own mappings count against the limit";
+#endif
+    const TempTree tree;
+    tree.write_site("index.html", "<html>hmi</html>");
+    // minimal: one serving thread, so the floor is (1 + 2) * 8 + 8 = 32 MiB.
+    constexpr std::uint64_t kFloor = std::uint64_t{32} * 1024 * 1024;
+    TempTree::write(tree.outside(), "mem.json",
+                    R"({"profile": "minimal", "resources": {"memory_limit_bytes": )" +
+                        std::to_string(kFloor) + "}}");
+
+    const char* const kPrlimit = "/usr/bin/prlimit";
+    constexpr rlim_t kBigStack = rlim_t{64} * 1024 * 1024;
+    // Raising the soft limit needs a hard limit that allows it: a shell that was started with
+    // `ulimit -s 8192` set both, and there the variant with a bigger stack cannot be made.
+    rlimit stack_limit;
+    const bool may_raise_stack =
+        ::getrlimit(RLIMIT_STACK, &stack_limit) == 0 &&
+        (stack_limit.rlim_max == RLIM_INFINITY || stack_limit.rlim_max >= kBigStack);
+    std::vector<std::vector<std::string>> prefixes = {{}};  // as the test runs
+    if (may_raise_stack && ::access(kPrlimit, X_OK) == 0) {
+        prefixes.push_back({kPrlimit, "--stack=67108864"});
+    }
+    for (const std::vector<std::string>& prefix : prefixes) {
+        const std::string how =
+            prefix.empty() ? "the stack limit it has" : "a stack limit of 64 MiB";
+        std::vector<std::string> command = prefix;
+        for (const std::string& word :
+             daemon_command({"--config", (tree.outside() / "mem.json").string(), "--port", "0",
+                             "--region", unique_region(), "--static-dir", tree.site().string()})) {
+            command.push_back(word);
+        }
+        ChildProcess daemon;
+        ASSERT_TRUE(daemon.start(command)) << how;
+        const std::uint16_t port = port_of(&daemon);
+        ASSERT_NE(port, 0) << how
+                           << ", at the floor of the configuration: " << daemon.stderr_text();
+        EXPECT_EQ(soft_limit_of(daemon.pid(), "Max data size"), kFloor) << how;
+        EXPECT_EQ(http_exchange(port, "GET", "/").body, "<html>hmi</html>") << how;
+        EXPECT_EQ(http_exchange(port, "GET", "/api/v1/status").status, 200) << how;
+        for (int i = 0; i < 50; ++i) {
+            ASSERT_EQ(http_exchange(port, "GET", "/api/v1/health").status, 200) << how << " " << i;
+        }
+        daemon.send_signal(SIGTERM);
+        int code = -99;
+        EXPECT_TRUE(daemon.wait_exit(kStopMs, &code)) << how;
+        EXPECT_EQ(code, 0) << how;
+    }
+}
+
+// A process that cannot give the daemon its threads (here: a limit on memory below what one stack
+// asks for, set from outside, as a service manager's MemoryMax= or a ulimit would) is told so and
+// stops with the status of "could not start", and does not abort.
+TEST(DaemonProcessResources, AProcessWithoutRoomForItsThreadsStopsWithAnErrorAndDoesNotAbort) {
+#if defined(WEBHMI_EMULATED) || defined(WEBHMI_SANITIZED)
+    GTEST_SKIP() << "the emulator's and the sanitizer's own mappings count against the limit";
+#endif
+    const char* const kPrlimit = "/usr/bin/prlimit";
+    if (::access(kPrlimit, X_OK) != 0) {
+        GTEST_SKIP() << "no prlimit to limit the daemon from outside";
+    }
+    std::vector<std::string> command = {kPrlimit,
+                                        "--data=12582912"};  // 12 MiB: one stack and a bit
+    for (const std::string& word :
+         daemon_command({"--profile", "dedicated", "--port", "0", "--region", unique_region()})) {
+        command.push_back(word);
+    }
+    ChildProcess daemon;
+    ASSERT_TRUE(daemon.start(command));
+    int code = -99;
+    ASSERT_TRUE(daemon.wait_exit(kStartMs, &code)) << "it did not stop";
+    const std::string err = daemon.stderr_text();
+    EXPECT_EQ(code, 1) << "exit 1 is 'could not start', and not a signal (" << code << "): " << err;
+    EXPECT_NE(err.find("cannot start"), std::string::npos) << err;
+    EXPECT_NE(err.find("cannot create"), std::string::npos) << err;
+    EXPECT_EQ(err.find("terminate called"), std::string::npos) << err;
+    EXPECT_EQ(daemon.stdout_text().find("listening"), std::string::npos);
+}
+
+// The same with room for the serving threads (four of 8 MiB, the dedicated profile) and none for
+// the one that listens, which is made after them.
+TEST(DaemonProcessResources, AProcessWithoutRoomForTheListeningThreadStopsWithAnErrorToo) {
+#if defined(WEBHMI_EMULATED) || defined(WEBHMI_SANITIZED)
+    GTEST_SKIP() << "the emulator's and the sanitizer's own mappings count against the limit";
+#endif
+    const char* const kPrlimit = "/usr/bin/prlimit";
+    if (::access(kPrlimit, X_OK) != 0) {
+        GTEST_SKIP() << "no prlimit to limit the daemon from outside";
+    }
+    // Four stacks of 8 MiB and what the process has besides (about 1 MiB), and not a fifth.
+    std::vector<std::string> command = {kPrlimit, "--data=37748736"};  // 36 MiB
+    for (const std::string& word :
+         daemon_command({"--profile", "dedicated", "--port", "0", "--region", unique_region()})) {
+        command.push_back(word);
+    }
+    ChildProcess daemon;
+    ASSERT_TRUE(daemon.start(command));
+    int code = -99;
+    ASSERT_TRUE(daemon.wait_exit(kStartMs, &code)) << "it did not stop";
+    const std::string err = daemon.stderr_text();
+    if (err.find("cannot create the 4 serving threads") != std::string::npos) {
+        GTEST_SKIP() << "this process has more than 4 MiB besides its stacks, and fails earlier: "
+                     << err;
+    }
+    EXPECT_EQ(code, 1) << err;
+    EXPECT_NE(err.find("cannot create the listening thread"), std::string::npos) << err;
+    EXPECT_EQ(err.find("terminate called"), std::string::npos) << err;
 }

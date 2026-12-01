@@ -35,23 +35,63 @@ pointed at [the schema](webhmi-config.schema.json).
 
 ## What is refused
 
-The file is read as strict JSON and a mistake is an error, never a guess, and all
-the errors are reported at once, each with the key and what is allowed there:
+The file is read as strict JSON and a mistake is an error, never a guess. The errors are
+reported together, each with the key and what is allowed there, in two rounds. The second
+waits for the first, because it is judged on the values that were read.
+
+**Reading the file** (all of these are reported together):
 
 * no comments, no trailing commas, no `null`;
 * a key twice in one object;
 * a key that is not known (`"thread": 4` does not quietly leave `threads` alone);
-* a value of the wrong type, or a number that is not a whole number or is out of range;
-* settings that contradict each other: `threads` or `telemetry.max_websockets`
-  above `server.max_connections`, a CPU listed twice, a memory limit under 8 MiB;
-* a priority above normal (`nice` is 0 to 19) or a real-time scheduling policy:
-  the web side must never compete with the real-time one.
+* a value of the wrong type, or a number that is not a whole number or does not fit its field;
+* a word that is not one of those allowed (`scheduler` is `other`, `batch` or `idle`: a real-time
+  policy is not offered, the web side must never compete with the real-time one; `log.level`).
 
-The schema describes what a schema can say; the program's own validation is
-authoritative and also checks the constraints between settings.
+**What was read** (once the file reads, all of these are reported together):
+
+* a number outside the range of its setting (`nice` is 0 to 19, for one: never above normal
+  priority);
+* settings that contradict each other: `threads` or `telemetry.max_websockets` above
+  `server.max_connections`, a CPU listed twice, a memory limit too small for the stacks of the
+  threads (8 MiB each: `(threads + 2) × 8 + 8` MiB at least).
+
+The schema describes what a schema can say; the program's own validation is authoritative and
+also checks the constraints between settings.
 
 ## Where it is applied
 
-`webhmid` does not read this file yet: the configuration is the pure core (E3.1, E3.2).
-Reading the file, and applying affinity, priority and the limits to the process, are
-E3.3 and E3.4 (roadmap).
+`webhmid --config FILE` reads the file (at most 64 KiB, once, at start), lays it over the profile
+(`--profile NAME` wins over the file's own) and then each option of the command line over that
+(`--port`, `--threads`, `--listen`, `--region`, `--stale-ms`, `--static-dir`, `--auth`). The result
+is validated as a whole, since an option can contradict what it is laid over, and
+`--print-config` prints it as JSON and exits, which is also a file that can be read back.
+
+What it asks of the process is put into effect **before the daemon creates anything**, in this
+order, and the first that cannot be put into effect stops the start (exit 1, nothing listens): a
+daemon that was asked to leave the real-time side its CPUs and could not does not run as if it
+had.
+
+| Step | Setting | How | Note |
+|---|---|---|---|
+| 1 | open files | `RLIMIT_NOFILE` = `max_connections` + 64 | the second line behind the server's own cap on connections |
+| 2 | memory | `RLIMIT_DATA` = `memory_limit_bytes` | only if set; counts the stacks of the threads, hence the floor above |
+| 3 | thread stacks | `pthread_setattr_default_np` = 8 MiB | always, for every thread made afterwards: the size the floor above is made of, and not the `ulimit -s` the process came with (glibc takes that one when the process starts) |
+| 4 | CPUs | `sched_setaffinity`, read back | only if `cpu_affinity` is not empty; a CPU that is not there is an error, not a partial application |
+| 5 | policy | `sched_setscheduler` | `other`, `batch` or `idle`; never real-time |
+| 6 | niceness | `setpriority` | never below the current one |
+
+Limits are lowered, never raised past the hard limit the service manager gave (`LimitNOFILE=`,
+`MemoryMax=`). The restrictions on what is taken come first and the changes of priority last, so a
+failure part way leaves the process restricted and not promoted. The stack size, the CPUs, the policy
+and the niceness belong to the thread that sets them, or are the default of the ones made afterwards,
+and are inherited by the ones it creates later, which is why this is done before the server starts its
+threads; the tests read them from `/proc/<pid>/task/*` to prove it. If the system will not give the
+server its threads (a limit on memory or on tasks), `webhmid` stops with exit status 1 and says
+`cannot create the N serving threads`, and does not abort. The thread stacks need glibc: on another C
+library the step fails, and so does the start, which says why.
+
+`server.listen`, `port`, `threads`, `max_connections`, the three timeouts and `max_body_bytes` reach
+the server (at most `max_connections` connections are held at once; the next is closed). Not yet
+consumed: `telemetry.rate_hz` and `telemetry.max_websockets`, which belong to the WebSocket
+telemetry (E4); they are validated with the rest and wait there.

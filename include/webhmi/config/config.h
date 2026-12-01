@@ -22,12 +22,16 @@
 //   - a value of the wrong type, or out of range, is an error that says which
 //     key and what is allowed.
 //
-// Failures are returned, never thrown, and all of them at once, so that fixing a
-// file is one round and not one error at a time.
+// Failures are returned, never thrown, and many at once, so that fixing a file is a round
+// or two and not one error at a time: first every problem of reading the file (syntax,
+// types, keys that are not known or are repeated), and, once the file reads, every
+// problem of range and of settings that contradict each other. The second group is held
+// back until the first is gone because it is judged on the values that were read, and a
+// value that could not be read would make it say things that are not so.
 //
-// This is the pure core: no file is opened and no setting is applied here. Reading
-// the file, and applying affinity, priority, limits and the rest to the process,
-// are E3.3 and E3.4.
+// This is the pure core: no file is opened and no setting is applied here. Reading the
+// file, and laying the options of the command line over it, is daemon/options.h; applying
+// affinity, priority, limits and the rest to the process is platform/apply_resources.h.
 
 #ifndef WEBHMI_CONFIG_CONFIG_H
 #define WEBHMI_CONFIG_CONFIG_H
@@ -43,6 +47,14 @@ namespace config {
 // What a file may be at most: far more than any configuration needs, and a bound
 // on what a mistake (the wrong file) can make the daemon read.
 constexpr std::size_t kMaxConfigBytes = std::size_t{64} * 1024;
+
+// The stack of each thread the daemon creates. A limit on the memory of the process counts
+// them (the data limit is on address space, and a stack is address space), so the floor of
+// that limit is made of them, and so the daemon sets this size for its threads itself
+// (platform::IOsResources::set_thread_stack) before it creates one, and does not take the
+// one the process was started with: `ulimit -s`, which is not the daemon's to know, is the
+// size glibc gives a thread, and a floor that held at 8 MiB did not at 16.
+constexpr std::uint64_t kThreadStackBytes = std::uint64_t{8} * 1024 * 1024;
 
 // The profile used when the file does not name one.
 constexpr const char* kDefaultProfile = "shared";
@@ -141,6 +153,11 @@ struct LoadResult {
 // A "$schema" key at the top is allowed and ignored: that is how editors are
 // pointed at the schema (docs/config/).
 LoadResult load_config(const std::string& text);
+
+// The same, with the profile named by whoever runs the program (a command line option)
+// instead of by the file: `profile_override`, if it is not empty, wins over the file's
+// "profile" key and over the default.
+LoadResult load_config(const std::string& text, const std::string& profile_override);
 
 // A profile as it is, with no overrides.
 LoadResult load_profile(const std::string& name);

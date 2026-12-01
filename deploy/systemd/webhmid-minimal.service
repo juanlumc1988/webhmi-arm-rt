@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+# real-time workloads.
+#
+# webhmid with the resource profile "minimal": a demanding real-time side, little CPU and RAM: 1 thread, 4 connections.
+#
+# What the profile asks of the process is done by the daemon itself (docs/config/) and, here,
+# asked of the service manager as well, so that the hard limits hold even if the daemon
+# does not (defence in depth). tests/unit/test_deploy_units.cpp keeps this file consistent with
+# the profile: Nice= is the profile's, LimitNOFILE= and TasksMax= leave the room the daemon needs,
+# and a smaller profile never gets more than a larger one.
+#
+# The figures are where to start, not measurements under real-time load: they are tuned on the
+# hardware (roadmap E7). Measured on an x86_64 host, idle and with the connections of the profile held
+# open: 3 threads, 8 descriptors, 5.3 MB resident.
+#
+# CPUs are not set here because which ones belong to the web side depends on the board: see
+# deploy/README.md and deploy/systemd/examples/cpu-affinity.conf.
+
+[Unit]
+Description=webhmi web side (minimal profile)
+Documentation=https://github.com/juanlumc1988/webhmi-arm-rt/blob/main/deploy/README.md
+After=network.target
+
+[Service]
+Type=simple
+User=webhmi
+Group=webhmi
+ExecStart=/usr/bin/webhmid --profile minimal --config /etc/webhmi/webhmi.json
+# Stopped by SIGTERM is exit 0 and is not restarted. A bad command line (2) never heals.
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2
+TimeoutStopSec=10
+
+# What the profile asks of the process, and the room it needs
+Nice=19
+CPUWeight=10
+CPUQuota=25%
+MemoryMax=32M
+TasksMax=8
+LimitNOFILE=96
+
+# Least privilege: no root, no capabilities, nothing writable but /dev/shm (the bridge), no
+# real-time scheduling (the web side must never compete with the real-time one).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

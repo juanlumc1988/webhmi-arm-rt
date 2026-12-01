@@ -40,9 +40,14 @@ a board.
   [0004](docs/adr/0004-front-end-delivery.md).
 - **The configuration** (`include/webhmi/config/`): a strictly read JSON file laid
   over one of three resource profiles (`dedicated`, `shared`, `minimal`), with
-  every problem reported at once and a JSON Schema for editors. See
-  [`docs/config/`](docs/config/README.md). It is not read by `webhmid` yet:
-  reading it and applying it to the process are the next milestone.
+  its problems reported together (those of reading first, then those of range and of
+  settings that contradict each other) and a JSON Schema for editors. See
+  [`docs/config/`](docs/config/README.md). `webhmid --config FILE --profile NAME`
+  reads it, and the CPUs, priority and limits it names are applied to the process before it
+  serves (`include/webhmi/platform/`).
+- **The deployment** (`deploy/`): a systemd unit for each profile, with the limits of the profile
+  asked of the service manager as well, the configuration file they share, and the kernel and cgroup
+  settings that keep the web side off the real-time CPUs. See [`deploy/`](deploy/README.md).
 - **`webhmi-bench-transport`** (`tools/bench_transport/`): the measurement behind
   ADR-0002.
 
@@ -110,7 +115,8 @@ runs it for the host, armv7 and aarch64.
 
 `scripts/lint.sh` runs clang-format, clang-tidy and cppcheck over the C++
 sources, and CI runs the same script. The front end is checked by `npm run verify`
-in `web/` (strict TypeScript, tests, the build and the size budget). `scripts/lint.sh --fix` applies
+in `web/` (strict TypeScript, tests, the build and the size budget), and the systemd units by
+`scripts/verify-units.sh` (`systemd-analyze verify`, failing on any warning). `scripts/lint.sh --fix` applies
 clang-format in place first. Needs `clang`, `clang-format`, `clang-tidy`,
 `cppcheck` and `ninja`; CI uses the versions of Ubuntu 24.04 (LLVM 18,
 cppcheck 2.13), and other versions can report different findings. The checks
