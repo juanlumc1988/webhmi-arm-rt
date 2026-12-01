@@ -63,6 +63,16 @@ if(WEBHMI_RT_LIBRARY)
     target_link_libraries(webhmi_bridge PUBLIC ${WEBHMI_RT_LIBRARY})
 endif()
 
+# The application's HTTP vocabulary, router and server interface. No HTTP
+# library in here: adapters for those are separate targets.
+add_library(webhmi_http STATIC
+    src/http/types.cpp
+    src/http/router.cpp
+    src/http/fake_server.cpp)
+add_library(webhmi::http ALIAS webhmi_http)
+target_include_directories(webhmi_http PUBLIC include)
+webhmi_configure(webhmi_http 17)
+
 # The RT-process stand-in: a library, so that tests can drive its loop, and a
 # command that wraps it.
 add_library(webhmi_rt_sim STATIC tools/rt_sim/rt_sim.cpp)
