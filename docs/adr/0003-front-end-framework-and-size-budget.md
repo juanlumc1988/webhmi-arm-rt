@@ -44,7 +44,7 @@ approach, not of the application, which adds its own code on top of each.)
   nothing else is in the initial load. A WebSocket, a view that is opened later
   and a chart library that is loaded lazily are not in it, but they are measured
   and written down when they arrive.
-- **Vite 7, TypeScript 5.9, Vitest 3**, the versions pinned by `package-lock.json`,
+- **Vite 7, TypeScript 5.9, Vitest 3 (5 since the amendment below)**, the versions pinned by `package-lock.json`,
   which is committed, and installed in CI with `npm ci`, which fails if the
   lockfile and `package.json` disagree. The Node version is pinned (22, the
   current LTS). The build output goes to `web/dist/`.
@@ -88,3 +88,19 @@ known about React is lost.
 speak of, at the price of a compiler that is a larger and newer dependency than
 Preact and of a syntax that fewer people who will maintain this know. Not
 measured, because the question was answered without it.
+
+## Amendment, 2026-12-01: Vitest 5 and happy-dom 21
+
+The decision above chose Vitest 3 as the settled line. `npm audit` then reported four
+advisories in the development tools, two of them critical: a prototype-pollution gadget in
+Vitest's worker pool (`tinypool`) that leads to code execution, a path traversal and a code
+injection in `@vitest/mocker`, and, in happy-dom 20, code execution through an import alias and
+server-side request forgery when parsing untrusted HTML. The fixes exist only in Vitest 5.1 and
+happy-dom 21.0.4, so those are what `package.json` now pins: the audit reports 0, the 183 tests
+and the type check pass unchanged, and Vite stays at 7.3.8.
+
+These tools only ever run our own tests and pages, never untrusted input, and none of them
+reaches the device or the browser, so the exposure was low; a development tool with a known
+critical advisory and a fix that costs one major version is still not worth keeping. The rest
+of the decision stands (Preact 10, Vite 7, TypeScript 5.9, the 50 KB budget). CI does not run
+`npm audit`, so this is looked at when the dependencies are.
