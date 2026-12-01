@@ -295,13 +295,24 @@ TEST_F(ShmBridgeReaderTest, WorksWithTheRealClockAndManyThreadsWhileTheRtSidePub
             }
         });
     }
-    for (std::uint64_t cycle = 2; cycle < 20000; ++cycle) {
+    constexpr std::uint64_t kLastCycle = 20000;
+    for (std::uint64_t cycle = 2; cycle < kLastCycle; ++cycle) {
         rt.status().publish(status_of(cycle, cycle));
+    }
+    // The writer is much faster than the threads are started, and on a machine that
+    // is busy (a CI runner, one CPU) it can finish before any reader has run: then
+    // nothing was concurrent and the test says nothing. So it goes on, with the last
+    // value, until each reader has read, or until it is clear one never will.
+    constexpr int kEnoughReads = 400;
+    const auto deadline        = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (reads.load() < kEnoughReads && std::chrono::steady_clock::now() < deadline) {
+        rt.status().publish(status_of(kLastCycle, kLastCycle));
+        std::this_thread::yield();
     }
     stop.store(true);
     for (auto& r : readers) {
         r.join();
     }
     EXPECT_EQ(torn.load(), 0) << "a status mixing two publishes reached the API";
-    EXPECT_GT(reads.load(), 0);
+    EXPECT_GE(reads.load(), kEnoughReads) << "the readers never got to run";
 }
