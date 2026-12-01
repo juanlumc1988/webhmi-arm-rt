@@ -1,0 +1,18 @@
+export const SCENARIOS: readonly string[];
+
+export interface MockStatus {
+  rt: { age_ms: number | null; state: string };
+  status: Record<string, number> | null;
+  telemetry: Record<string, number> | null;
+}
+
+export function statusFor(scenario: string, elapsedMs: number): MockStatus;
+
+export interface Mock {
+  readonly paths: string[];
+  listen(port?: number, host?: string): Promise<number>;
+  close(): Promise<void>;
+  setScenario(name: string): void;
+}
+
+export function createMock(options?: { scenario?: string; now?: () => number }): Mock;

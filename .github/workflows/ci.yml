@@ -67,6 +67,40 @@ jobs:
       - name: Lint
         run: scripts/lint.sh
 
+  # The front end: Node is for building and testing it, never on the device. `npm ci`
+  # installs exactly what the lockfile says and fails if it and package.json differ.
+  # The build is held to the size budget of ADR-0003.
+  web:
+    name: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Size budget
+        run: npm run check-size
+
   asan-ubsan:
     name: asan + ubsan
     runs-on: ubuntu-24.04
