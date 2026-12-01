@@ -41,7 +41,7 @@ constexpr int kMadvPopulateWrite = 23;
 // POSIX allows almost anything after the leading slash, and what is allowed
 // differs between systems. Stay with a set that is the same everywhere and
 // cannot be taken for a path.
-bool valid_name(const char* name) {
+bool name_is_valid(const char* name) {
     if (name == nullptr || name[0] != '/') {
         return false;
     }
@@ -209,8 +209,12 @@ void SharedRegion::prefault(PrefaultMethod method) noexcept {
     }
 }
 
+bool SharedRegion::valid_name(const char* name) {
+    return name_is_valid(name);
+}
+
 bool SharedRegion::unlink(const char* name) {
-    if (!valid_name(name)) {
+    if (!name_is_valid(name)) {
         errno = EINVAL;
         return false;
     }
@@ -276,7 +280,7 @@ OpenResult SharedRegion::attach_once(const char* name, SharedRegion* out) {
 }
 
 OpenResult SharedRegion::attach(const char* name, SharedRegion* out, std::uint32_t wait_ms) {
-    if (!valid_name(name)) {
+    if (!name_is_valid(name)) {
         return failure(OpenStatus::kBadName);
     }
     if (out == nullptr) {
@@ -294,7 +298,7 @@ OpenResult SharedRegion::attach(const char* name, SharedRegion* out, std::uint32
 }
 
 OpenResult SharedRegion::create(const char* name, const CreateOptions& options, SharedRegion* out) {
-    if (!valid_name(name)) {
+    if (!name_is_valid(name)) {
         return failure(OpenStatus::kBadName);
     }
     if (out == nullptr) {

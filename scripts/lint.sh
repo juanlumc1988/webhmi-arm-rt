@@ -11,6 +11,7 @@
 #
 # Environment:
 #   BUILD_DIR   build tree for the compilation database (default build-lint)
+#   LINT_JOBS   clang-tidy processes at once (default: the number of CPUs)
 #   CLANG_FORMAT, CLANG_TIDY, CPPCHECK   override the tool executables
 
 set -euo pipefail
@@ -56,22 +57,35 @@ CC=clang CXX=clang++ cmake -S . -B "$build_dir" -G Ninja \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
 
 echo "== clang-tidy ($("$clang_tidy" --version | sed -n 's/.*version //p' | head -n1))"
-tidy_log=$(mktemp)
-trap 'rm -f "$tidy_log"' EXIT
-tidy_status=0
-"$clang_tidy" -p "$build_dir" --quiet "${translation_units[@]}" >"$tidy_log" 2>&1 || tidy_status=$?
+# One clang-tidy per translation unit, several at once: with the third-party
+# headers in the picture, a file takes tens of seconds and the whole run
+# minutes, one after another. Each writes its own log, so output is not mixed.
+jobs=${LINT_JOBS:-$(nproc 2>/dev/null || echo 2)}
+tidy_dir=$(mktemp -d)
+trap 'rm -rf "$tidy_dir"' EXIT
+export clang_tidy build_dir tidy_dir
+printf '%s\0' "${translation_units[@]}" | xargs -0 -P "$jobs" -I{} sh -c '
+    log="$tidy_dir/$(printf "%s" "$1" | tr "/" "_").log"
+    "$clang_tidy" -p "$build_dir" --quiet "$1" >"$log" 2>&1 || echo "$1" >>"$tidy_dir/failed"
+' sh {}
 # "N warnings generated" counts diagnostics suppressed in system headers; it is
 # noise, and hides the real findings.
-grep -Ev '^[0-9]+ warnings? generated\.$' "$tidy_log" || true
+cat "$tidy_dir"/*.log | grep -Ev '^[0-9]+ warnings? generated\.$' || true
 # An unreadable .clang-tidy is reported as a message, after which clang-tidy
 # checks nothing and still exits 0 (neither the exit code nor --verify-config
 # is reliable for this). Looking like a pass while skipping the checks is the
 # one failure a lint must not have, so treat the message as an error.
-if grep -q 'Error parsing' "$tidy_log"; then
+# (grep reads the files itself: through a pipe, `grep -q` ends the pipeline at
+# its first match, `cat` is killed by SIGPIPE, and under pipefail the whole
+# condition reads as false, which let a broken configuration pass.)
+if grep -qs 'Error parsing' "$tidy_dir"/*.log; then
     echo "lint: clang-tidy could not read its configuration" >&2
     exit 1
 fi
-[ "$tidy_status" -eq 0 ] || exit "$tidy_status"
+if [ -s "$tidy_dir/failed" ]; then
+    echo "lint: clang-tidy found problems in: $(sort "$tidy_dir/failed" | tr '\n' ' ')" >&2
+    exit 1
+fi
 
 echo "== cppcheck ($("$cppcheck" --version))"
 # Third-party code fetched into the build tree (GoogleTest) is not ours to

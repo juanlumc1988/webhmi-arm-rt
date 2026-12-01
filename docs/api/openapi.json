@@ -1,0 +1,186 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "webhmi API",
+    "version": "1.0.0",
+    "description": "The HTTP API of the web HMI. Every response is JSON and is not to be cached. The tests hold the server to this document: a field the server sends that is not described here, or one described here that it does not send, fails them.\n\nCounters are exact integers up to 2^64-1. A client that parses JSON numbers as IEEE doubles (JavaScript) loses precision above 2^53; none of the counters here reaches that in practice (a cycle counter at 1 kHz takes about 285,000 years)."
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Liveness of this process",
+        "description": "Answers whenever the process is serving. It does not depend on the real-time side, so a monitor can tell this process being down from the real-time process being down.",
+        "responses": {
+          "200": {
+            "description": "The process is up.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } }
+          },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/v1/version": {
+      "get": {
+        "operationId": "getVersion",
+        "summary": "What is running",
+        "responses": {
+          "200": {
+            "description": "The versions of the program, of this API and of the bridge to the real-time side.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Version" } } }
+          },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "getStatus",
+        "summary": "The real-time side's last status",
+        "description": "Always 200. That the real-time process is absent, has not published yet, or has gone quiet is the answer, in `rt.state`, not an error of the request. When the state is `stale` the last known values are still given, with their age.",
+        "responses": {
+          "200": {
+            "description": "The state of the link to the real-time side and what it last published.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Status" } } }
+          },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "headers": {
+      "NoStore": {
+        "description": "Always `no-store`: a status that is a minute old must not look current.",
+        "schema": { "type": "string", "enum": ["no-store"] }
+      },
+      "Allow": {
+        "description": "The methods the resource supports.",
+        "schema": { "type": "string" }
+      }
+    },
+    "responses": {
+      "NotFound": {
+        "description": "No resource has this path.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "MethodNotAllowed": {
+        "description": "The resource does not support this method. Everything here is read-only.",
+        "headers": { "Allow": { "$ref": "#/components/headers/Allow" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "BadRequest": {
+        "description": "The request is not well formed: a path or query that is not correctly percent-encoded.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "InternalError": {
+        "description": "The server failed to process the request. The body does not say why: the cause is in the server's own log.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "The one shape of every error.",
+        "required": ["error"],
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "additionalProperties": false,
+            "properties": {
+              "code": { "type": "string", "description": "A short, stable identifier for the kind of error, such as `not_found`." },
+              "message": { "type": "string", "description": "A sentence for a person." }
+            }
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": ["status"],
+        "additionalProperties": false,
+        "properties": { "status": { "type": "string", "enum": ["ok"] } }
+      },
+      "Version": {
+        "type": "object",
+        "required": ["version", "api", "bridge"],
+        "additionalProperties": false,
+        "properties": {
+          "version": { "type": "string", "description": "The program's version, major.minor.patch." },
+          "api": { "type": "string", "enum": ["v1"] },
+          "bridge": {
+            "type": "object",
+            "description": "The version of the shared-memory contract with the real-time side.",
+            "required": ["major", "minor"],
+            "additionalProperties": false,
+            "properties": {
+              "major": { "type": "integer", "minimum": 0 },
+              "minor": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      },
+      "RtState": {
+        "type": "string",
+        "description": "`disconnected`: the shared region of the real-time side cannot be found. `waiting`: it exists but nothing has been published to it. `ok`: a status was published recently. `stale`: the last status is older than the configured limit.",
+        "enum": ["disconnected", "waiting", "ok", "stale"]
+      },
+      "Status": {
+        "type": "object",
+        "required": ["rt", "status", "telemetry"],
+        "additionalProperties": false,
+        "properties": {
+          "rt": {
+            "type": "object",
+            "required": ["state", "age_ms"],
+            "additionalProperties": false,
+            "properties": {
+              "state": { "$ref": "#/components/schemas/RtState" },
+              "age_ms": {
+                "type": "number",
+                "nullable": true,
+                "minimum": 0,
+                "description": "How old the status is, in milliseconds, on the clock both sides share. Null when there is no status."
+              }
+            }
+          },
+          "status": {
+            "type": "object",
+            "nullable": true,
+            "description": "The last status the real-time side published; null when there is none.",
+            "required": ["cycle_count", "mode", "flags", "worst_lateness_ns", "commands_applied", "commands_rejected"],
+            "additionalProperties": false,
+            "properties": {
+              "cycle_count": { "type": "integer", "minimum": 0, "description": "Control cycles run so far." },
+              "mode": { "type": "integer", "minimum": 0, "description": "The operating mode: 0 idle, 1 run, 2 calibrate, 3 safe." },
+              "flags": { "type": "integer", "minimum": 0 },
+              "worst_lateness_ns": { "type": "integer", "minimum": 0, "description": "The worst lateness of a wake-up of the real-time loop, since start or the last reset." },
+              "commands_applied": { "type": "integer", "minimum": 0 },
+              "commands_rejected": { "type": "integer", "minimum": 0, "description": "Commands the real-time side refused in its own validation." }
+            }
+          },
+          "telemetry": {
+            "type": "object",
+            "nullable": true,
+            "description": "The telemetry ring, as the web side sees it; null when the region cannot be found.",
+            "required": ["queued", "dropped", "high_water", "capacity"],
+            "additionalProperties": false,
+            "properties": {
+              "queued": { "type": "integer", "minimum": 0 },
+              "dropped": { "type": "integer", "minimum": 0, "description": "Events the real-time side could not queue because the ring was full. A 32-bit counter that wraps." },
+              "high_water": { "type": "integer", "minimum": 0 },
+              "capacity": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    }
+  }
+}
