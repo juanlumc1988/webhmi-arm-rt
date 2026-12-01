@@ -25,6 +25,9 @@ add_executable(webhmi_unit_tests
     unit/test_api_routes.cpp
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
+    unit/test_daemon.cpp
+    unit/test_daemon_options.cpp
+    unit/test_daemon_process.cpp
     unit/test_http_fake_server.cpp
     unit/test_httplib_server.cpp
     unit/test_http_router.cpp
@@ -43,7 +46,7 @@ add_executable(webhmi_unit_tests
     unit/test_static_site.cpp
     unit/test_triple_buffer.cpp
     unit/test_version.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::http_httplib webhmi::api webhmi::rt_sim
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::http_httplib webhmi::api webhmi::daemon webhmi::rt_sim
     nlohmann_json::nlohmann_json GTest::gtest_main)
 target_include_directories(webhmi_unit_tests PRIVATE unit)
 # Tests that measure the kernel (page faults) mean nothing when a user-mode
@@ -56,6 +59,15 @@ target_compile_definitions(webhmi_unit_tests PRIVATE
     WEBHMI_EXPECTED_VERSION="${PROJECT_VERSION}"
     WEBHMI_EXPECTED_ARCH="${WEBHMI_EXPECTED_ARCH}"
     WEBHMI_EXPECTED_POINTER_BYTES=${CMAKE_SIZEOF_VOID_P})
+# The daemon and the simulator as programs, for the tests that start them as a
+# user would. Through the emulator in a cross build, joined with '|' so that it
+# can be one string in the source.
+add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim)
+string(REPLACE ";" "|" WEBHMI_EMULATOR_JOINED "${CMAKE_CROSSCOMPILING_EMULATOR}")
+target_compile_definitions(webhmi_unit_tests PRIVATE
+    WEBHMI_DAEMON_PATH="$<TARGET_FILE:webhmid>"
+    WEBHMI_RT_SIM_PATH="$<TARGET_FILE:webhmi-rt-sim>"
+    WEBHMI_EMULATOR="${WEBHMI_EMULATOR_JOINED}")
 webhmi_configure(webhmi_unit_tests 17)
 add_test(NAME webhmi_unit_tests COMMAND webhmi_unit_tests)
 

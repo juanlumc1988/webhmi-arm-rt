@@ -119,6 +119,20 @@ if(WEBHMI_BUILD_SERVER)
     add_library(webhmi::http_httplib ALIAS webhmi_http_httplib)
     target_link_libraries(webhmi_http_httplib PUBLIC webhmi::http PRIVATE httplib::httplib)
     webhmi_configure(webhmi_http_httplib 17)
+
+    # The daemon: everything webhmid does, as a library so that it can be tested
+    # in-process, and the executable that adds the command line and the signals.
+    add_library(webhmi_daemon STATIC
+        src/daemon/options.cpp
+        src/daemon/daemon.cpp)
+    add_library(webhmi::daemon ALIAS webhmi_daemon)
+    target_link_libraries(webhmi_daemon
+        PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge)
+    webhmi_configure(webhmi_daemon 17)
+
+    add_executable(webhmid src/daemon/main.cpp)
+    target_link_libraries(webhmid PRIVATE webhmi::daemon webhmi::core Threads::Threads)
+    webhmi_configure(webhmid 17)
 endif()
 
 if(WEBHMI_BUILD_TESTS)

@@ -95,6 +95,19 @@ TEST(ShmRegionNames, BadNamesAreRefusedEverywhere) {
     EXPECT_TRUE(SharedRegion::create(longest.substr(0, 49).c_str(), defaults(), &region).ok());
 }
 
+TEST(ShmRegionNames, ValidNameSaysWhatCreateAndAttachWouldTake) {
+    const std::string longest  = "/" + std::string(48, 'a');
+    const std::string too_long = "/" + std::string(49, 'a');
+    for (const char* name : {"/webhmi", "/a", "/A-b_c.d", "/0", longest.c_str()}) {
+        EXPECT_TRUE(SharedRegion::valid_name(name)) << name;
+    }
+    for (const char* name : {"", "x", "/", "//", "/a/b", "/..", "/.", "/a b", "/a\n", "/a*",
+                             "webhmi", too_long.c_str()}) {
+        EXPECT_FALSE(SharedRegion::valid_name(name)) << name;
+    }
+    EXPECT_FALSE(SharedRegion::valid_name(nullptr));
+}
+
 TEST(ShmRegionNames, NullArgumentsAreRefused) {
     const std::string name = unique_name();
     SharedRegion region;
