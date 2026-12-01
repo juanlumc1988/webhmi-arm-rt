@@ -5,7 +5,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
 
-option(WEBHMI_BUILD_TESTS "Build the unit tests" ON)
+option(WEBHMI_BUILD_TESTS  "Build the unit tests" ON)
+option(WEBHMI_BUILD_SERVER "Build the HTTP server and the daemon" ON)
 option(WEBHMI_WERROR      "Treat warnings as errors" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
@@ -45,6 +46,8 @@ target_compile_definitions(webhmi_core PRIVATE WEBHMI_VERSION_STRING="${PROJECT_
 webhmi_configure(webhmi_core 17)
 
 find_package(Threads REQUIRED)
+
+include(WebhmiDependencies)
 
 # The RT<->web bridge is shared with the real-time side, so it is C++11
 # (docs/adr/0001) and does not depend on webhmi_core.
@@ -92,8 +95,16 @@ target_include_directories(webhmi-bench-transport PRIVATE tools)
 target_link_libraries(webhmi-bench-transport PRIVATE webhmi::bridge Threads::Threads)
 webhmi_configure(webhmi-bench-transport 17)
 
+if(WEBHMI_BUILD_SERVER)
+    # The adapter for cpp-httplib. The library is only included from this
+    # target's one source file, so the rest of the project never compiles it.
+    add_library(webhmi_http_httplib STATIC src/http/httplib_server.cpp)
+    add_library(webhmi::http_httplib ALIAS webhmi_http_httplib)
+    target_link_libraries(webhmi_http_httplib PUBLIC webhmi::http PRIVATE httplib::httplib)
+    webhmi_configure(webhmi_http_httplib 17)
+endif()
+
 if(WEBHMI_BUILD_TESTS)
     enable_testing()
-    include(WebhmiDependencies)
     add_subdirectory(tests)
 endif()

@@ -33,7 +33,11 @@ struct ServerConfig {
     // Per-connection limits against a client that is slow or malicious.
     std::uint32_t read_timeout_ms  = 5000;  // waiting for the client's bytes
     std::uint32_t write_timeout_ms = 5000;  // waiting for the client to take ours
-    std::uint32_t idle_timeout_ms  = 5000;  // a keep-alive connection with no request
+    // A keep-alive connection with no request. 0 closes the connection after each
+    // response. A server may count this in coarser units than milliseconds (the
+    // cpp-httplib adapter in whole seconds, rounded up), but never below what was
+    // asked for.
+    std::uint32_t idle_timeout_ms = 5000;
 
     // Larger request bodies are refused with 413 before they reach the dispatcher.
     std::uint64_t max_body_bytes = 64ULL * 1024ULL;
