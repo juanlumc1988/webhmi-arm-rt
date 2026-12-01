@@ -148,7 +148,8 @@ if(WEBHMI_BUILD_SERVER)
         src/daemon/daemon.cpp)
     add_library(webhmi::daemon ALIAS webhmi_daemon)
     target_link_libraries(webhmi_daemon
-        PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge)
+        PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge webhmi::config
+                webhmi::platform)
     webhmi_configure(webhmi_daemon 17)
 
     add_executable(webhmid src/daemon/main.cpp)

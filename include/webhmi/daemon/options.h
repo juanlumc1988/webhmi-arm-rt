@@ -2,40 +2,44 @@
 // Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
 // real-time workloads.
 //
-// The command line of webhmid. What is here is what the daemon needs to run
-// today; the configuration file and the resource profiles (E3) will add to it,
-// and the options will then override the file.
+// The command line of webhmid, and how the configuration it runs with is made.
+//
+// What runs is a webhmi::config::Config: a resource profile with the configuration file
+// laid over it (docs/config/). The command line can name the file and the profile, and
+// each of the other options overrides one setting of the result, so that one setting can
+// be changed for one run without editing a file. Nothing has a value of its own here: an
+// option that is not given leaves what the profile and the file say.
 
 #ifndef WEBHMI_DAEMON_OPTIONS_H
 #define WEBHMI_DAEMON_OPTIONS_H
 
 #include <cstdint>
+#include <optional>
 #include <string>
+
+#include "webhmi/config/config.h"
 
 namespace webhmi {
 namespace daemon {
 
 struct DaemonOptions {
-    // Where to listen. The loopback by default: nothing is exposed unasked, and
-    // opening the daemon to a network is a decision, made with --listen.
-    std::string listen = "127.0.0.1";
-    std::uint16_t port = 8080;  // 0: any free port, printed when it is listening
+    // The configuration file, read once at start; empty: no file, the profile as it is.
+    std::string config_file;
 
-    // Requests served at once; also the most threads the web side takes from the
-    // machine, which is what lets the real-time side be left its CPUs.
-    std::uint32_t threads = 2;
+    // The profile, which wins over the file's own; empty: the file's, or the default.
+    std::string profile;
 
-    // The shared-memory region the real-time process creates.
-    std::string region = "/webhmi";
+    // Overrides of single settings, each only if given.
+    std::optional<std::string> listen;
+    std::optional<std::uint16_t> port;
+    std::optional<std::uint32_t> threads;
+    std::optional<std::string> region;
+    std::optional<std::uint64_t> stale_after_ms;
+    std::optional<std::string> static_dir;
+    std::optional<std::string> auth;
 
-    // A status older than this is reported as stale.
-    std::uint64_t stale_after_ms = 1000;
-
-    // A directory with the front end. Empty: only the API is served.
-    std::string static_dir;
-
-    // "none" is the only mode there is yet; see http/auth.h.
-    std::string auth = "none";
+    // Print the configuration that results, as JSON, and exit without starting.
+    bool print_config = false;
 };
 
 enum class ParseResult {
@@ -46,11 +50,16 @@ enum class ParseResult {
 };
 
 // Reads the options of a command line (argv[0] is skipped). Each option takes
-// its value as the next argument. A repeated option takes the last value. Does
-// not touch the system: whether a region exists or a directory can be read is
-// for starting the daemon to find out.
+// its value as the next argument (`--print-config` takes none). A repeated option takes the
+// last value. Does not touch the system: whether a file exists or a region is there is for
+// starting the daemon to find out.
 ParseResult parse_options(int argc, const char* const* argv, DaemonOptions* out,
                           std::string* error);
+
+// The configuration the options describe: the file (if given) over the profile, then the
+// overrides, then validated as a whole, since an override can contradict what it is laid
+// over (more threads than connections). False, with every problem in `*error`, one to a line.
+bool resolve_configuration(const DaemonOptions& options, config::Config* out, std::string* error);
 
 std::string usage_text();
 

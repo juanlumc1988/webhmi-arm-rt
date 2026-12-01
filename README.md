@@ -40,9 +40,11 @@ a board.
   [0004](docs/adr/0004-front-end-delivery.md).
 - **The configuration** (`include/webhmi/config/`): a strictly read JSON file laid
   over one of three resource profiles (`dedicated`, `shared`, `minimal`), with
-  every problem reported at once and a JSON Schema for editors. See
-  [`docs/config/`](docs/config/README.md). It is not read by `webhmid` yet:
-  reading it and applying it to the process are the next milestone.
+  its problems reported together (those of reading first, then those of range and of
+  settings that contradict each other) and a JSON Schema for editors. See
+  [`docs/config/`](docs/config/README.md). `webhmid --config FILE --profile NAME`
+  reads it, and the CPUs, priority and limits it names are applied to the process before it
+  serves (`include/webhmi/platform/`).
 - **`webhmi-bench-transport`** (`tools/bench_transport/`): the measurement behind
   ADR-0002.
 
