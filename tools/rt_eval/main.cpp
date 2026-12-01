@@ -25,7 +25,7 @@ namespace {
 namespace rt = webhmi::rt_eval;
 
 bool read_file(const std::string& path, std::string* out) {
-    std::ifstream in(path, std::ios::binary);
+    const std::ifstream in(path, std::ios::binary);
     if (!in) {
         return false;
     }
@@ -59,92 +59,121 @@ const char* kUsage =
     "\n"
     "Exit status: 0 passed, 1 a check failed, 2 bad command line or file.\n";
 
-}  // namespace
-
-int main(int argc, char** argv) {
+struct Arguments {
     std::string loaded_path;
     std::string baseline_path;
     std::string json_path;
     rt::Thresholds thresholds;
+};
+
+enum class Parsed { kRun, kHelp, kBad };
+
+bool takes_a_number(const std::string& option) {
+    return option == "--deadline-us" || option == "--max-delta-us" || option == "--max-p999-us" ||
+           option == "--min-cycles";
+}
+
+// The option, which takes a whole number, in the threshold it sets.
+void apply_threshold(const std::string& option, std::uint64_t n, rt::Thresholds* thresholds) {
+    if (option == "--deadline-us") {
+        thresholds->deadline_us = n;
+    } else if (option == "--max-delta-us") {
+        thresholds->max_delta_us = n;
+    } else if (option == "--max-p999-us") {
+        thresholds->max_p999_us = n;
+    } else {
+        thresholds->min_cycles = n;
+    }
+}
+
+Parsed parse_arguments(int argc, char** argv, Arguments* out) {
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
         if (option == "--help" || option == "-h") {
-            std::fputs(kUsage, stdout);
-            return 0;
+            return Parsed::kHelp;
         }
         if (i + 1 >= argc) {
             std::fprintf(stderr, "webhmi-rt-eval: option '%s' needs a value\n\n%s", option.c_str(),
                          kUsage);
-            return 2;
+            return Parsed::kBad;
         }
         const char* value = argv[++i];
         std::uint64_t n   = 0;
         if (option == "--loaded") {
-            loaded_path = value;
+            out->loaded_path = value;
         } else if (option == "--baseline") {
-            baseline_path = value;
+            out->baseline_path = value;
         } else if (option == "--json") {
-            json_path = value;
-        } else if (option == "--deadline-us" || option == "--max-delta-us" ||
-                   option == "--max-p999-us" || option == "--min-cycles") {
+            out->json_path = value;
+        } else if (takes_a_number(option)) {
             if (!number(value, &n)) {
                 std::fprintf(stderr, "webhmi-rt-eval: bad value '%s' for %s (a whole number)\n",
                              value, option.c_str());
-                return 2;
+                return Parsed::kBad;
             }
-            if (option == "--deadline-us") {
-                thresholds.deadline_us = n;
-            } else if (option == "--max-delta-us") {
-                thresholds.max_delta_us = n;
-            } else if (option == "--max-p999-us") {
-                thresholds.max_p999_us = n;
-            } else {
-                thresholds.min_cycles = n;
-            }
+            apply_threshold(option, n, &out->thresholds);
         } else {
             std::fprintf(stderr, "webhmi-rt-eval: unknown option '%s'\n\n%s", option.c_str(),
                          kUsage);
-            return 2;
+            return Parsed::kBad;
         }
     }
-    if (loaded_path.empty()) {
+    if (out->loaded_path.empty()) {
         std::fprintf(stderr, "webhmi-rt-eval: --loaded is needed\n\n%s", kUsage);
-        return 2;
+        return Parsed::kBad;
     }
+    return Parsed::kRun;
+}
 
-    const auto load = [](const std::string& path, rt::Summary* summary) {
-        std::string text;
-        if (!read_file(path, &text)) {
-            std::fprintf(stderr, "webhmi-rt-eval: cannot read '%s'\n", path.c_str());
-            return false;
-        }
-        rt::RunResult run;
-        std::string error;
-        if (!rt::parse_cyclictest(text, &run, &error)) {
-            std::fprintf(stderr, "webhmi-rt-eval: '%s': %s\n", path.c_str(), error.c_str());
-            return false;
-        }
-        *summary = rt::summarize(run);
-        return true;
-    };
+// Reads a cyclictest result and summarises it. False, with the reason on stderr, if it cannot.
+bool load(const std::string& path, rt::Summary* summary) {
+    std::string text;
+    if (!read_file(path, &text)) {
+        std::fprintf(stderr, "webhmi-rt-eval: cannot read '%s'\n", path.c_str());
+        return false;
+    }
+    rt::RunResult run;
+    std::string error;
+    if (!rt::parse_cyclictest(text, &run, &error)) {
+        std::fprintf(stderr, "webhmi-rt-eval: '%s': %s\n", path.c_str(), error.c_str());
+        return false;
+    }
+    *summary = rt::summarize(run);
+    return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Arguments arguments;
+    switch (parse_arguments(argc, argv, &arguments)) {
+    case Parsed::kHelp:
+        std::fputs(kUsage, stdout);
+        return 0;
+    case Parsed::kBad:
+        return 2;
+    case Parsed::kRun:
+        break;
+    }
 
     rt::Summary loaded;
     rt::Summary baseline;
-    if (!load(loaded_path, &loaded)) {
+    if (!load(arguments.loaded_path, &loaded)) {
         return 2;
     }
-    if (!baseline_path.empty() && !load(baseline_path, &baseline)) {
+    if (!arguments.baseline_path.empty() && !load(arguments.baseline_path, &baseline)) {
         return 2;
     }
-    const rt::Summary* base = baseline_path.empty() ? nullptr : &baseline;
+    const rt::Summary* base = arguments.baseline_path.empty() ? nullptr : &baseline;
 
-    const rt::Verdict verdict = rt::evaluate(loaded, base, thresholds);
+    const rt::Verdict verdict = rt::evaluate(loaded, base, arguments.thresholds);
     std::fputs(rt::report(loaded, base, verdict).c_str(), stdout);
-    if (!json_path.empty()) {
-        std::ofstream out(json_path, std::ios::binary);
-        out << rt::report_json(loaded, base, thresholds, verdict);
+    if (!arguments.json_path.empty()) {
+        std::ofstream out(arguments.json_path, std::ios::binary);
+        out << rt::report_json(loaded, base, arguments.thresholds, verdict);
         if (!out) {
-            std::fprintf(stderr, "webhmi-rt-eval: cannot write '%s'\n", json_path.c_str());
+            std::fprintf(stderr, "webhmi-rt-eval: cannot write '%s'\n",
+                         arguments.json_path.c_str());
             return 2;
         }
     }

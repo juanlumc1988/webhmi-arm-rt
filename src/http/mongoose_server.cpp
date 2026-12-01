@@ -7,12 +7,12 @@
 #include <mongoose.h>
 
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -29,7 +29,7 @@ namespace {
 
 // A head (the request line and the headers) larger than this is refused, so that a client that
 // sends headers for ever does not make the process grow.
-constexpr std::size_t kMaxHeadBytes = 16U * 1024U;
+constexpr std::size_t kMaxHeadBytes = std::size_t{16} * 1024;
 
 // How often the loop wakes when nothing happens: the latency of stop() and of the timeouts.
 constexpr int kPollMs = 50;
@@ -64,7 +64,7 @@ struct MongooseState {
 namespace {
 
 std::string text_of(const mg_str& s) {
-    return std::string(s.buf, s.len);
+    return {s.buf, s.len};
 }
 
 // Writes the answer. A header that came from the application cannot split the answer: the

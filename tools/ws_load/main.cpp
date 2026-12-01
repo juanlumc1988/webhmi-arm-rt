@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -97,55 +98,94 @@ void client_main(const Options& options, std::uint32_t index,
     client.close();
 }
 
-}  // namespace
+enum class Parsed { kRun, kHelp, kBad };
 
-int main(int argc, char** argv) {
-    Options options;
+// The number an option takes, in the field it sets. False if `option` is not one that takes one.
+bool set_number(const std::string& option, std::uint32_t n, Options* options) {
+    if (option == "--clients") {
+        options->clients = n;
+    } else if (option == "--seconds") {
+        options->seconds = n;
+    } else if (option == "--send-bytes") {
+        options->send_bytes = n;
+    } else if (option == "--send-interval-ms") {
+        options->send_interval_ms = n;
+    } else if (option == "--ramp-ms") {
+        options->ramp_ms = n;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+bool takes_a_number(const std::string& option) {
+    return option == "--clients" || option == "--seconds" || option == "--send-bytes" ||
+           option == "--send-interval-ms" || option == "--ramp-ms";
+}
+
+Parsed parse_arguments(int argc, char** argv, Options* options) {
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
         if (option == "--help" || option == "-h") {
-            std::fputs(kUsage, stdout);
-            return 0;
+            return Parsed::kHelp;
         }
         if (i + 1 >= argc) {
             std::fprintf(stderr, "webhmi-ws-load: option '%s' needs a value\n%s", option.c_str(),
                          kUsage);
-            return 2;
+            return Parsed::kBad;
         }
         const char* value = argv[++i];
+        std::uint32_t n   = 0;
         if (option == "--url") {
-            options.url = value;
-        } else if (option == "--clients" || option == "--seconds" || option == "--send-bytes" ||
-                   option == "--send-interval-ms" || option == "--ramp-ms") {
-            std::uint32_t n = 0;
+            options->url = value;
+        } else if (takes_a_number(option)) {
             if (!number(value, &n)) {
                 std::fprintf(stderr, "webhmi-ws-load: bad value '%s' for %s\n", value,
                              option.c_str());
-                return 2;
+                return Parsed::kBad;
             }
-            if (option == "--clients") {
-                options.clients = n;
-            } else if (option == "--seconds") {
-                options.seconds = n;
-            } else if (option == "--send-bytes") {
-                options.send_bytes = n;
-            } else if (option == "--send-interval-ms") {
-                options.send_interval_ms = n;
-            } else {
-                options.ramp_ms = n;
-            }
+            set_number(option, n, options);
         } else {
             std::fprintf(stderr, "webhmi-ws-load: unknown option '%s'\n%s", option.c_str(), kUsage);
-            return 2;
+            return Parsed::kBad;
         }
     }
-    if (options.url.rfind("ws://", 0) != 0 || options.clients == 0 || options.clients > 1024 ||
-        options.seconds == 0 || options.send_interval_ms == 0) {
+    if (options->url.rfind("ws://", 0) != 0 || options->clients == 0 || options->clients > 1024 ||
+        options->seconds == 0 || options->send_interval_ms == 0) {
         std::fprintf(
             stderr,
             "webhmi-ws-load: a ws:// URL, 1 to 1024 clients, and at least a second are needed\n%s",
             kUsage);
+        return Parsed::kBad;
+    }
+    return Parsed::kRun;
+}
+
+void print_summary(const Options& options, const Totals& totals, double elapsed) {
+    std::printf("{\"clients\":%u,\"connected\":%llu,\"failed\":%llu,\"closed_early\":%llu,"
+                "\"messages\":%llu,"
+                "\"bytes\":%llu,\"sent\":%llu,\"seconds\":%.2f,\"messages_per_s\":%.1f}\n",
+                options.clients, static_cast<unsigned long long>(totals.connected.load()),
+                static_cast<unsigned long long>(totals.failed.load()),
+                static_cast<unsigned long long>(totals.closed_early.load()),
+                static_cast<unsigned long long>(totals.messages.load()),
+                static_cast<unsigned long long>(totals.bytes.load()),
+                static_cast<unsigned long long>(totals.sent.load()), elapsed,
+                elapsed > 0 ? static_cast<double>(totals.messages.load()) / elapsed : 0.0);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Options options;
+    switch (parse_arguments(argc, argv, &options)) {
+    case Parsed::kHelp:
+        std::fputs(kUsage, stdout);
+        return 0;
+    case Parsed::kBad:
         return 2;
+    case Parsed::kRun:
+        break;
     }
 
     Totals totals;
@@ -161,15 +201,6 @@ int main(int argc, char** argv) {
     }
     const double elapsed =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    std::printf("{\"clients\":%u,\"connected\":%llu,\"failed\":%llu,\"closed_early\":%llu,"
-                "\"messages\":%llu,"
-                "\"bytes\":%llu,\"sent\":%llu,\"seconds\":%.2f,\"messages_per_s\":%.1f}\n",
-                options.clients, static_cast<unsigned long long>(totals.connected.load()),
-                static_cast<unsigned long long>(totals.failed.load()),
-                static_cast<unsigned long long>(totals.closed_early.load()),
-                static_cast<unsigned long long>(totals.messages.load()),
-                static_cast<unsigned long long>(totals.bytes.load()),
-                static_cast<unsigned long long>(totals.sent.load()), elapsed,
-                elapsed > 0 ? static_cast<double>(totals.messages.load()) / elapsed : 0.0);
+    print_summary(options, totals, elapsed);
     return totals.failed.load() == 0 && totals.closed_early.load() == 0 ? 0 : 1;
 }

@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -57,6 +56,65 @@ std::string fixed(double value, int decimals) {
 
 }  // namespace
 
+namespace {
+
+// The histogram of a thread: latency in microseconds -> cycles. The reason it is not one, or "".
+std::string parse_histogram(const json& histogram, ThreadResult* r) {
+    if (!histogram.is_object()) {
+        return "histogram is not an object";
+    }
+    std::uint64_t counted = 0;
+    for (auto bin = histogram.begin(); bin != histogram.end(); ++bin) {
+        std::uint64_t latency = 0;
+        if (!parse_bin(bin.key(), &latency) || !bin->is_number_integer() ||
+            bin->get<std::int64_t>() < 0) {
+            return "histogram bin \"" + bin.key() + "\" is not a count";
+        }
+        if (latency > r->max_us) {
+            return "histogram has a latency above the maximum";
+        }
+        r->histogram[latency] = bin->get<std::uint64_t>();
+        counted += bin->get<std::uint64_t>();
+    }
+    if (counted > r->cycles) {
+        return "histogram counts " + std::to_string(counted) + " cycles but only " +
+               std::to_string(r->cycles) + " ran";
+    }
+    return "";
+}
+
+// One thread of the result. The reason it is not what a measurement can be, or "".
+std::string parse_thread(const json& t, ThreadResult* r) {
+    if (!t.is_object()) {
+        return "not an object";
+    }
+    if (!unsigned_field(t, "cycles", &r->cycles) || !unsigned_field(t, "min", &r->min_us) ||
+        !unsigned_field(t, "max", &r->max_us)) {
+        return "cycles, min and max must be whole numbers, not negative";
+    }
+    const auto avg = t.find("avg");
+    if (avg == t.end() || !avg->is_number() || !std::isfinite(avg->get<double>()) ||
+        avg->get<double>() < 0.0) {
+        return "avg must be a number, not negative";
+    }
+    r->avg_us = avg->get<double>();
+    if (const auto cpu = t.find("cpu"); cpu != t.end() && cpu->is_number_integer()) {
+        r->cpu = cpu->get<int>();
+    }
+    if (r->cycles > 0 && r->min_us > r->max_us) {
+        return "min is above max";
+    }
+    if (r->cycles > 0 && r->avg_us > static_cast<double>(r->max_us) + 1.0) {
+        return "avg is above max";
+    }
+    if (const auto histogram = t.find("histogram"); histogram != t.end()) {
+        return parse_histogram(*histogram, r);
+    }
+    return "";
+}
+
+}  // namespace
+
 bool parse_cyclictest(const std::string& json_text, RunResult* out, std::string* error) {
     const auto fail = [&](const std::string& why) {
         if (error != nullptr) {
@@ -75,57 +133,15 @@ bool parse_cyclictest(const std::string& json_text, RunResult* out, std::string*
 
     RunResult run;
     for (auto it = threads->begin(); it != threads->end(); ++it) {
+        ThreadResult r;
         std::uint64_t index_value = 0;
         if (!parse_bin(it.key(), &index_value)) {
             return fail("thread \"" + it.key() + "\" is not numbered");
         }
-        const std::string who = "thread " + it.key() + ": ";
-        const json& t         = it.value();
-        if (!t.is_object()) {
-            return fail(who + "not an object");
-        }
-        ThreadResult r;
-        r.index = static_cast<int>(index_value);
-        if (!unsigned_field(t, "cycles", &r.cycles) || !unsigned_field(t, "min", &r.min_us) ||
-            !unsigned_field(t, "max", &r.max_us)) {
-            return fail(who + "cycles, min and max must be whole numbers, not negative");
-        }
-        const auto avg = t.find("avg");
-        if (avg == t.end() || !avg->is_number() || !std::isfinite(avg->get<double>()) ||
-            avg->get<double>() < 0.0) {
-            return fail(who + "avg must be a number, not negative");
-        }
-        r.avg_us = avg->get<double>();
-        if (const auto cpu = t.find("cpu"); cpu != t.end() && cpu->is_number_integer()) {
-            r.cpu = cpu->get<int>();
-        }
-        if (r.cycles > 0 && r.min_us > r.max_us) {
-            return fail(who + "min is above max");
-        }
-        if (r.cycles > 0 && r.avg_us > static_cast<double>(r.max_us) + 1.0) {
-            return fail(who + "avg is above max");
-        }
-        if (const auto histogram = t.find("histogram"); histogram != t.end()) {
-            if (!histogram->is_object()) {
-                return fail(who + "histogram is not an object");
-            }
-            std::uint64_t counted = 0;
-            for (auto bin = histogram->begin(); bin != histogram->end(); ++bin) {
-                std::uint64_t latency = 0;
-                if (!parse_bin(bin.key(), &latency) || !bin->is_number_integer() ||
-                    bin->get<std::int64_t>() < 0) {
-                    return fail(who + "histogram bin \"" + bin.key() + "\" is not a count");
-                }
-                if (latency > r.max_us) {
-                    return fail(who + "histogram has a latency above the maximum");
-                }
-                r.histogram[latency] = bin->get<std::uint64_t>();
-                counted += bin->get<std::uint64_t>();
-            }
-            if (counted > r.cycles) {
-                return fail(who + "histogram counts " + std::to_string(counted) +
-                            " cycles but only " + std::to_string(r.cycles) + " ran");
-            }
+        r.index                  = static_cast<int>(index_value);
+        const std::string reason = parse_thread(it.value(), &r);
+        if (!reason.empty()) {
+            return fail("thread " + it.key() + ": " + reason);
         }
         run.threads.push_back(std::move(r));
     }

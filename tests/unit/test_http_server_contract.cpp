@@ -8,11 +8,8 @@
 // they differ, it is in what these tests do not ask, and the ADR (docs/adr/0005) says so. The
 // tests of one adapter in particular, which go further, stay in its own file.
 
-#include <sys/types.h>
-
 #include <atomic>
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -221,6 +218,7 @@ TYPED_TEST(HttpServerContract, NeverMoreRequestsAreServedAtOnceThanThreadsWereAs
     c.threads            = 2;
     ASSERT_TRUE(this->start(c));
     std::vector<std::thread> clients;
+    clients.reserve(6);
     std::atomic<int> ok{0};
     for (int i = 0; i < 6; ++i) {
         clients.emplace_back([&] {

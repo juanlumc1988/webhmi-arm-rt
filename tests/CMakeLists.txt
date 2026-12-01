@@ -85,7 +85,7 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_daemon_process.cpp
         unit/test_httplib_server.cpp
         unit/test_http_server_contract.cpp
-        unit/test_httplib_websocket.cpp
+        capability/test_httplib_websocket.cpp
         unit/test_middleware.cpp
         unit/test_server_bench.cpp
         unit/test_shm_bridge_reader.cpp

@@ -7,9 +7,6 @@
 // that the list says what the code does.
 
 #include <atomic>
-#include <chrono>
-#include <cstddef>
-#include <cstdint>
 #include <string>
 #include <thread>
 #include <vector>
@@ -18,6 +15,7 @@
 
 #include "tcp_client.h"
 #include "webhmi/http/mongoose_server.h"
+#include "webhmi/http/server.h"
 #include "webhmi/http/types.h"
 
 using namespace std::chrono_literals;
@@ -80,6 +78,7 @@ protected:
 TEST_F(MongooseServerTest, ServesOneRequestAtATimeWhateverThreadsWereAsked) {
     ASSERT_TRUE(start(config()));  // four asked
     std::vector<std::thread> clients;
+    clients.reserve(6);
     for (int i = 0; i < 6; ++i) {
         clients.emplace_back(
             [this] { http_exchange(server_.port(), "GET", "/slow", "", "", 5000); });

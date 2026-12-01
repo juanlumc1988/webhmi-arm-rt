@@ -11,7 +11,6 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <csignal>
-#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -21,6 +20,7 @@
 #include "bench_app.h"
 #include "child_process.h"
 #include "tcp_client.h"
+#include "webhmi/http/server.h"
 #include "webhmi/http/types.h"
 
 using nlohmann::json;

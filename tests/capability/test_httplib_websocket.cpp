@@ -12,18 +12,19 @@
 // decision of M4).
 
 #include <httplib.h>
-#include <sys/types.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -77,6 +78,13 @@ public:
     WsServer(const WsServer&)            = delete;
     WsServer& operator=(const WsServer&) = delete;
 
+    // The WebSocket at /ws. Through the overload that takes a selector of sub-protocols (none is
+    // selected): the one without it makes the static analyser report a leak inside the library's
+    // own push_back of a unique_ptr, which is not one, and this one does not.
+    void websocket(httplib::Server::WebSocketHandler handler) {
+        server.WebSocket("/ws", std::move(handler), nullptr);
+    }
+
     void start() {
         port     = server.bind_to_any_port("127.0.0.1");
         listener = std::thread([this] { server.listen_after_bind(); });
@@ -96,7 +104,7 @@ public:
 };
 
 // Echoes what it reads, keeping the kind of the message, until the connection ends.
-void echo(const httplib::Request&, httplib::ws::WebSocket& ws) {
+void echo(const httplib::Request& /*request*/, httplib::ws::WebSocket& ws) {
     std::string message;
     for (;;) {
         const httplib::ws::ReadResult kind = ws.read(message);
@@ -146,7 +154,7 @@ bool handshake(TcpClient* client, std::uint16_t port, std::string* answer) {
 
 TEST(HttplibWebSocket, TheHandshakeIsTheOneOfRfc6455) {
     WsServer s(2);
-    s.server.WebSocket("/ws", echo);
+    s.websocket(echo);
     s.start();
     TcpClient client;
     std::string answer;
@@ -157,7 +165,7 @@ TEST(HttplibWebSocket, TheHandshakeIsTheOneOfRfc6455) {
 
 TEST(HttplibWebSocket, TextAndBinaryMessagesComeBackAsWhatTheyWere) {
     WsServer s(2);
-    s.server.WebSocket("/ws", echo);
+    s.websocket(echo);
     s.start();
     httplib::ws::WebSocketClient client(s.url());
     client.set_websocket_ping_interval(0);
@@ -180,7 +188,7 @@ TEST(HttplibWebSocket, AMessageSentInPiecesIsOneMessageToTheHandler) {
     std::atomic<int> messages{0};
     std::string seen;
     std::atomic<bool> done{false};
-    s.server.WebSocket("/ws", [&](const httplib::Request&, httplib::ws::WebSocket& ws) {
+    s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
         std::string message;
         while (ws.read(message) != httplib::ws::Fail) {
             seen = message;
@@ -215,7 +223,7 @@ TEST(HttplibWebSocket, ClosingEndsTheHandlerWithTheStatusAndTheReasonOfTheOtherS
     std::atomic<int> status{0};
     std::string reason;
     std::atomic<bool> done{false};
-    s.server.WebSocket("/ws", [&](const httplib::Request&, httplib::ws::WebSocket& ws) {
+    s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
         std::string message;
         while (ws.read(message) != httplib::ws::Fail) {
         }
@@ -235,7 +243,7 @@ TEST(HttplibWebSocket, ClosingEndsTheHandlerWithTheStatusAndTheReasonOfTheOtherS
 
 TEST(HttplibWebSocket, TheServerCanCloseAndSaysWhy) {
     WsServer s(2);
-    s.server.WebSocket("/ws", [](const httplib::Request&, httplib::ws::WebSocket& ws) {
+    s.websocket([](const httplib::Request&, httplib::ws::WebSocket& ws) {
         ws.close(httplib::ws::CloseStatus::PolicyViolation, "too many clients");
     });
     s.start();
@@ -253,7 +261,7 @@ TEST(HttplibWebSocket, AMessageLargerThanTheLimitClosesTheConnectionWithMessageT
     s.server.set_websocket_max_message_length(1000);
     std::atomic<int> received{0};
     std::atomic<bool> done{false};
-    s.server.WebSocket("/ws", [&](const httplib::Request&, httplib::ws::WebSocket& ws) {
+    s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
         std::string message;
         while (ws.read(message) != httplib::ws::Fail) {
             ++received;
@@ -279,7 +287,7 @@ TEST(HttplibWebSocket, ADeadClientIsFoundByThePingsAndTheConnectionEnds) {
     s.server.set_websocket_ping_interval(1);
     s.server.set_websocket_max_missed_pongs(1);
     std::atomic<bool> done{false};
-    s.server.WebSocket("/ws", [&](const httplib::Request&, httplib::ws::WebSocket& ws) {
+    s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
         std::string message;
         while (ws.read(message) != httplib::ws::Fail) {
         }
@@ -300,7 +308,7 @@ TEST(HttplibWebSocket, AnAnsweringClientIsKeptWhileItIsThere) {
     s.server.set_websocket_ping_interval(1);
     s.server.set_websocket_max_missed_pongs(1);
     std::atomic<bool> done{false};
-    s.server.WebSocket("/ws", [&](const httplib::Request&, httplib::ws::WebSocket& ws) {
+    s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
         std::string message;
         while (ws.read(message) != httplib::ws::Fail) {
         }
@@ -328,7 +336,7 @@ TEST(HttplibWebSocket, AnAnsweringClientIsKeptWhileItIsThere) {
 TEST(HttplibWebSocket, EachConnectionHoldsAThreadOfThePoolForAsLongAsItLasts) {
     WsServer s(2);
     std::atomic<int> inside{0};
-    s.server.WebSocket("/ws", [&](const httplib::Request& r, httplib::ws::WebSocket& ws) {
+    s.websocket([&](const httplib::Request& r, httplib::ws::WebSocket& ws) {
         ++inside;
         echo(r, ws);
         --inside;
@@ -362,7 +370,7 @@ TEST(HttplibWebSocket, TheHeartbeatCostsAThreadPerConnectionUnlessItIsTurnedOff)
         WsServer s(2);
         s.server.set_websocket_ping_interval(ping_interval);
         std::atomic<int> inside{0};
-        s.server.WebSocket("/ws", [&](const httplib::Request& r, httplib::ws::WebSocket& ws) {
+        s.websocket([&](const httplib::Request& r, httplib::ws::WebSocket& ws) {
             ++inside;
             echo(r, ws);
             --inside;
@@ -393,7 +401,7 @@ TEST(HttplibWebSocket, TheHeartbeatCostsAThreadPerConnectionUnlessItIsTurnedOff)
 TEST(HttplibWebSocket, APoolThatMayGrowKeepsServingRequestsWhileConnectionsLast) {
     WsServer s(2, 6);  // two threads, up to six
     std::atomic<int> inside{0};
-    s.server.WebSocket("/ws", [&](const httplib::Request& r, httplib::ws::WebSocket& ws) {
+    s.websocket([&](const httplib::Request& r, httplib::ws::WebSocket& ws) {
         ++inside;
         echo(r, ws);
         --inside;
@@ -419,7 +427,7 @@ TEST(HttplibWebSocket, APoolThatMayGrowKeepsServingRequestsWhileConnectionsLast)
 TEST(HttplibWebSocket, StoppingTheServerEndsTheOpenConnections) {
     WsServer s(2);
     std::atomic<bool> done{false};
-    s.server.WebSocket("/ws", [&](const httplib::Request& r, httplib::ws::WebSocket& ws) {
+    s.websocket([&](const httplib::Request& r, httplib::ws::WebSocket& ws) {
         echo(r, ws);
         done = true;
     });
@@ -439,7 +447,7 @@ TEST(HttplibWebSocket, StoppingTheServerEndsTheOpenConnections) {
 namespace {
 
 // Pushes a small message every 20 ms to each connection, until it ends.
-void push_forever(const httplib::Request&, httplib::ws::WebSocket& ws) {
+void push_forever(const httplib::Request& /*request*/, httplib::ws::WebSocket& ws) {
     ws.set_read_timeout(0, 20000);
     std::string message;
     while (ws.is_open()) {
@@ -467,7 +475,7 @@ std::string last_number_after(const std::string& text, const std::string& key) {
 TEST(WsLoad, OpensTheClientsReadsWhatIsPushedAndSaysSo) {
     WsServer s(8);
     s.server.set_websocket_ping_interval(0);
-    s.server.WebSocket("/ws", push_forever);
+    s.websocket(push_forever);
     s.start();
 
     ChildProcess load;
@@ -498,7 +506,7 @@ TEST(WsLoad, FailsAndSaysWhichClientsCouldNotConnectWhenNothingListens) {
 TEST(WsLoad, FailsWhenTheServerEndsTheConnectionsBeforeTheEnd) {
     WsServer s(4);
     s.server.set_websocket_ping_interval(0);
-    s.server.WebSocket("/ws", [](const httplib::Request&, httplib::ws::WebSocket& ws) {
+    s.websocket([](const httplib::Request&, httplib::ws::WebSocket& ws) {
         std::this_thread::sleep_for(300ms);
         ws.close(httplib::ws::CloseStatus::GoingAway, "bye");
     });

@@ -12,9 +12,12 @@
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
 #include <nlohmann/json_fwd.hpp>
 
-#include <cstddef>
+#include <unistd.h>
+
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
+#include <ios>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -33,8 +36,8 @@ using webhmi::testing_support::command_for;
 namespace {
 
 std::string golden(const std::string& name) {
-    std::ifstream in(std::string(WEBHMI_SOURCE_DIR) + "/tests/golden/cyclictest/" + name,
-                     std::ios::binary);
+    const std::ifstream in(std::string(WEBHMI_SOURCE_DIR) + "/tests/golden/cyclictest/" + name,
+                           std::ios::binary);
     std::ostringstream text;
     text << in.rdbuf();
     return text.str();
@@ -52,7 +55,7 @@ std::string run_json(std::uint64_t cycles, std::uint64_t min, double avg, std::u
         }
         thread["histogram"] = bins;
     }
-    json document = {{"num_threads", 1}, {"thread", {{"0", thread}}}};
+    const json document = {{"num_threads", 1}, {"thread", {{"0", thread}}}};
     return document.dump();
 }
 
@@ -223,8 +226,8 @@ TEST(RtEvalSummary, IsTheWorstOfTheThreadsAndTheAverageOfAllTheCycles) {
     EXPECT_NEAR(s.avg_us, (62.14 + 64.98) / 2.0, 0.01) << "weighted by cycles";
     ASSERT_TRUE(s.p99_us.has_value());
     ASSERT_TRUE(s.p999_us.has_value());
-    EXPECT_LE(*s.p99_us, *s.p999_us);
-    EXPECT_LE(*s.p999_us, s.max_us);
+    EXPECT_LE(s.p99_us.value_or(0), s.p999_us.value_or(0));
+    EXPECT_LE(s.p999_us.value_or(0), s.max_us);
 }
 
 TEST(RtEvalSummary, HasNoPercentilesWithoutAHistogramInEveryThread) {
@@ -246,8 +249,8 @@ TEST(RtEvalSummary, ASlowTailBeyondTheHistogramIsWhatThePercentileIsHeldTo) {
     const Summary s = summary_of(run_json(1000, 5, 12.0, 500, {{10, 995}}));
     ASSERT_TRUE(s.p99_us.has_value());
     ASSERT_TRUE(s.p999_us.has_value());
-    EXPECT_EQ(*s.p99_us, 10U);
-    EXPECT_EQ(*s.p999_us, 500U);
+    EXPECT_EQ(s.p99_us.value_or(0), 10U);
+    EXPECT_EQ(s.p999_us.value_or(0), 500U);
     Thresholds t;
     t.max_p999_us   = 200;
     const Verdict v = evaluate(s, nullptr, t);
@@ -436,7 +439,7 @@ TEST(RtEvalCommand, ComparesWithABaselineAndWritesTheVerdictAsJson) {
     // 23346 against 11064 grew by 12282, within 20000.
     EXPECT_EQ(r.code, 0) << r.out << r.err;
     EXPECT_NE(r.out.find("+12282"), std::string::npos) << r.out;
-    std::ifstream in(out);
+    const std::ifstream in(out);
     std::ostringstream text;
     text << in.rdbuf();
     const json j = json::parse(text.str(), nullptr, false);
