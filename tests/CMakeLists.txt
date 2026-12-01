@@ -139,6 +139,10 @@ add_test(NAME rt_sim_cli_rejects_a_bad_region_name
 set_tests_properties(rt_sim_cli_rejects_a_bad_region_name PROPERTIES
     PASS_REGULAR_EXPRESSION "cannot open region 'no-slash': bad region name")
 
+# The command lines of the scripts of the RT validation (tests/rt): they run on a machine that has
+# none of the tools they drive.
+add_test(NAME rt_scripts_command_lines COMMAND bash "${PROJECT_SOURCE_DIR}/tests/rt/test-scripts.sh")
+
 add_test(NAME bench_transport_smoke COMMAND webhmi-bench-transport --ops 3000)
 set_tests_properties(bench_transport_smoke PROPERTIES
     PASS_REGULAR_EXPRESSION "shm ring +consumer draining +accepted.*unix socket +consumer stalled +refused")
