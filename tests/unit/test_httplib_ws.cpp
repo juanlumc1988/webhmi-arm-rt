@@ -266,7 +266,7 @@ TEST(HttplibWs, AClientThatDoesNotReadCostsOneMessageOfMemoryAndNobodyElsesTime)
     constexpr int kFrames        = 200;
     constexpr std::size_t kBytes = std::size_t{32} * 1024;
     std::atomic<int> received{0};
-    std::atomic<long> worst_gap_ms{0};
+    std::atomic<long long> worst_gap_ms{0};
     std::atomic<bool> in_order{true};
     std::thread reader([&] {
         auto last  = std::chrono::steady_clock::now();
@@ -277,7 +277,7 @@ TEST(HttplibWs, AClientThatDoesNotReadCostsOneMessageOfMemoryAndNobodyElsesTime)
                 break;
             }
             const auto now = std::chrono::steady_clock::now();
-            worst_gap_ms   = std::max<long>(
+            worst_gap_ms   = std::max<long long>(
                 worst_gap_ms.load(),
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count());
             last = now;
@@ -290,7 +290,7 @@ TEST(HttplibWs, AClientThatDoesNotReadCostsOneMessageOfMemoryAndNobodyElsesTime)
         }
     });
 
-    long replaced_slow = 0;
+    long long replaced_slow = 0;
     for (int i = 0; i < kFrames; ++i) {
         const std::string frame = std::to_string(i) + ":" + std::string(kBytes, 'p');
         // To the quick one, in order (plain sends: it keeps up); to the slow one, the latest.
@@ -311,9 +311,18 @@ TEST(HttplibWs, AClientThatDoesNotReadCostsOneMessageOfMemoryAndNobodyElsesTime)
     EXPECT_EQ(to_quick->stats().messages_replaced, 0U)
         << "the one that keeps up is never told it lost one";
 
-    // The write timeout ends the slow client's connection, which the handler is told of.
-    std::uint16_t code = 0;
-    EXPECT_TRUE(wait_for([&] { return keeper->closed(to_slow->id(), &code); }, 8000ms))
+    // The write timeout ends the slow client's connection, which the handler is told of. How soon
+    // the buffers of the kernel are full depends on how often the connection's thread got to write,
+    // which a loaded machine (a sanitizer, an emulator) makes less often: so it goes on being fed,
+    // a frame every few milliseconds, until the connection ends or there is no more patience.
+    std::uint16_t code           = 0;
+    const std::string last_frame = "last:" + std::string(kBytes, 'p');
+    const auto patience          = std::chrono::steady_clock::now() + 30s;
+    while (!keeper->closed(to_slow->id(), &code) && std::chrono::steady_clock::now() < patience) {
+        to_slow->send_latest(last_frame);
+        std::this_thread::sleep_for(2ms);
+    }
+    EXPECT_TRUE(keeper->closed(to_slow->id(), &code))
         << "the connection of a client that never reads ended by itself";
     EXPECT_EQ(code, webhmi::http::ws_close::kAbnormal);
     EXPECT_FALSE(to_slow->open());

@@ -573,8 +573,8 @@ TEST(HttplibWebSocket, ASendToAPeerThatDoesNotReadBlocksForTheWriteTimeoutAndThe
     s.server.set_write_timeout(std::chrono::milliseconds(300));
     std::atomic<bool> failed{false};
     std::atomic<bool> go{false};
-    std::atomic<long> failing_send_ms{0};
-    std::atomic<long> bytes{0};
+    std::atomic<long long> failing_send_ms{0};
+    std::atomic<long long> bytes{0};
     s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
         // The client's handshake reads until the server falls silent: send nothing until it is
         // done.
@@ -592,7 +592,7 @@ TEST(HttplibWebSocket, ASendToAPeerThatDoesNotReadBlocksForTheWriteTimeoutAndThe
                                       .count();
                 failed = true;
             } else {
-                bytes += static_cast<long>(chunk.size());
+                bytes += static_cast<long long>(chunk.size());
             }
         }
     });

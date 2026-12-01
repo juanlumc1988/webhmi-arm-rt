@@ -35,11 +35,10 @@ class FakeWsConnection final : public IWsConnection,
                                public std::enable_shared_from_this<FakeWsConnection> {
 public:
     FakeWsConnection(std::uint64_t id, std::string remote, const WsOutbox::Limits& limits,
-                     std::size_t max_message_bytes, std::shared_ptr<IWsHandler> handler,
+                     std::size_t max_message_bytes, const std::shared_ptr<IWsHandler>& handler,
                      std::shared_ptr<WsGate> gate)
         : id_(id), remote_(std::move(remote)), outbox_(limits),
-          max_message_bytes_(max_message_bytes), handler_(std::move(handler)),
-          gate_(std::move(gate)) {}
+          max_message_bytes_(max_message_bytes), handler_(handler), gate_(std::move(gate)) {}
 
     // ---- IWsConnection
     std::uint64_t id() const override { return id_; }
@@ -57,7 +56,11 @@ public:
 
     // ---- what the server does with it
     void opened() {
-        run([this] { handler_->on_open(shared_from_this()); });
+        run([this] {
+            if (const std::shared_ptr<IWsHandler> handler = handler_.lock()) {
+                handler->on_open(shared_from_this());
+            }
+        });
     }
 
     // From the client.
@@ -74,7 +77,11 @@ public:
             return false;
         }
         outbox_.note_received();
-        run([this, text] { handler_->on_text(*this, text); });
+        run([this, text] {
+            if (const std::shared_ptr<IWsHandler> handler = handler_.lock()) {
+                handler->on_text(*this, text);
+            }
+        });
         return true;
     }
     void binary_from_client() { end(ws_close::kUnsupportedData, "only text is spoken", true); }
@@ -157,7 +164,9 @@ private:
             reason     = reason_;
         }
         try {
-            handler_->on_close(*this, code, reason);
+            if (const std::shared_ptr<IWsHandler> handler = handler_.lock()) {
+                handler->on_close(*this, code, reason);
+            }
         } catch (...) {  // NOLINT(bugprone-empty-catch): the connection is over whatever it thinks
         }
         gate_->leave();
@@ -167,7 +176,10 @@ private:
     const std::string remote_;
     WsOutbox outbox_;
     const std::size_t max_message_bytes_;
-    const std::shared_ptr<IWsHandler> handler_;
+    // Not owned: the server owns its handler, and a handler that keeps its connections (the
+    // telemetry hub, a test's recorder) would otherwise be kept alive by them in a cycle that
+    // nothing breaks.
+    const std::weak_ptr<IWsHandler> handler_;
     const std::shared_ptr<WsGate> gate_;
 
     std::recursive_mutex callback_mutex_;  // one callback at a time, and none inside another

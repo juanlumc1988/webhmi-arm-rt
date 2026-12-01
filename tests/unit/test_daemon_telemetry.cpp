@@ -238,6 +238,8 @@ TEST(DaemonTelemetry, TheUpgradeIsRefusedAsAnyRequestIsByTheAuthentication) {
     EXPECT_TRUE(
         known.open(daemon.port(), kPath, &status, nullptr, "Authorization: Bearer s3cret\r\n"));
     EXPECT_EQ(status, 101);
+    // The handler is told on the connection's own thread, a moment after the client has its 101.
+    EXPECT_TRUE(wait_for([&] { return daemon.telemetry_hub()->counters().opened == 1; }, 3000ms));
     EXPECT_EQ(daemon.telemetry_hub()->counters().opened, 1U) << "only the one that was let through";
 }
 
