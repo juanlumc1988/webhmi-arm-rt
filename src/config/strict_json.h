@@ -32,6 +32,10 @@ constexpr int kMaxJsonDepth = 8;
 // `*out` is left alone.
 bool parse_strict(const std::string& text, nlohmann::json* out, std::vector<Diagnostic>* problems);
 
+// Lays `overrides` over `*base`: objects merge key by key, anything else (a
+// scalar, an array) replaces what is there.
+void merge_into(nlohmann::json* base, const nlohmann::json& overrides);
+
 }  // namespace config
 }  // namespace webhmi
 

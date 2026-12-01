@@ -19,6 +19,7 @@
 
 #include "strict_json.h"
 #include "webhmi/bridge/shm_region.h"
+#include "webhmi/config/profiles.h"
 
 namespace webhmi {
 namespace config {
@@ -36,7 +37,7 @@ std::string join(const std::string& parent, const std::string& key) {
     return parent.empty() ? key : parent + "." + key;
 }
 
-std::string join_names(const std::vector<std::string>& names) {
+std::string joined_names(const std::vector<std::string>& names) {
     std::string out;
     for (const std::string& n : names) {
         out += (out.empty() ? "" : ", ") + n;
@@ -48,7 +49,7 @@ std::string join_names(const std::vector<std::string>& names) {
 
 // Reads the members of one JSON object, noting which were asked for, so that
 // whatever is left over can be reported as unknown. Every member asked for is
-// required: a document is complete.
+// required: a profile gives them all.
 class ObjectReader {
 public:
     ObjectReader(const json& value, std::string path, std::vector<Diagnostic>* problems)
@@ -114,7 +115,7 @@ public:
             if (asked_.count(it.key()) == 0) {
                 const std::vector<std::string> known(asked_.begin(), asked_.end());
                 problems_->push_back({join(path_, it.key()),
-                                      "is not a known key (here: " + join_names(known) + ")"});
+                                      "is not a known key (here: " + joined_names(known) + ")"});
             }
         }
     }
@@ -211,8 +212,9 @@ void read_resources(const json& v, ResourceSettings* s, std::vector<Diagnostic>*
 
 // Reads a whole document into a Config. Every problem found is added; the Config
 // is only to be used if there are none.
-Config read_config(const json& doc, std::vector<Diagnostic>* problems) {
+Config read_config(const json& doc, const std::string& profile, std::vector<Diagnostic>* problems) {
     Config c;
+    c.profile = profile;
     ObjectReader top(doc, "", problems);
 
     if (const json* v = top.member("server")) {
@@ -402,7 +404,44 @@ LoadResult load_config(const std::string& text) {
         result.problems.push_back({"", "the configuration must be a JSON object"});
         return result;
     }
-    result.config = read_config(doc, &result.problems);
+
+    // The two keys that are not settings.
+    std::string profile = kDefaultProfile;
+    if (const auto it = doc.find("profile"); it != doc.end()) {
+        if (!it->is_string()) {
+            result.problems.push_back({"profile", "must be a string"});
+            return result;
+        }
+        profile = it->get<std::string>();
+        doc.erase("profile");
+    }
+    if (const auto it = doc.find("$schema"); it != doc.end()) {
+        if (!it->is_string()) {
+            result.problems.push_back({"$schema", "must be a string"});
+            return result;
+        }
+        doc.erase("$schema");
+    }
+
+    std::string profile_text;
+    if (!profile_json(profile, &profile_text)) {
+        result.problems.push_back(
+            {"profile", "there is no profile '" + profile +
+                            "' (the profiles are: " + joined_names(profile_names()) + ")"});
+        return result;
+    }
+    json merged;
+    std::vector<Diagnostic> own_fault;
+    if (!parse_strict(profile_text, &merged, &own_fault)) {
+        // A profile that does not parse is a bug of this program, not of the
+        // file; the tests make sure it cannot happen.
+        result.problems.push_back({"profile", "the profile '" + profile + "' is itself invalid: " +
+                                                  format(own_fault.front())});
+        return result;
+    }
+    merge_into(&merged, doc);
+
+    result.config = read_config(merged, profile, &result.problems);
     if (result.problems.empty()) {
         result.problems = validate(result.config);
     }
@@ -410,8 +449,16 @@ LoadResult load_config(const std::string& text) {
     return result;
 }
 
+LoadResult load_profile(const std::string& name) {
+    json only       = json::object();
+    only["profile"] = name;
+    return load_config(only.dump());
+}
+
 std::string to_json(const Config& c) {
     json doc;
+    doc["profile"] = c.profile;
+
     doc["server"]    = {{"listen", c.server.listen},
                         {"port", c.server.port},
                         {"threads", c.server.threads},

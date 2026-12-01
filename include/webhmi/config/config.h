@@ -2,11 +2,14 @@
 // Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
 // real-time workloads.
 //
-// The configuration of the web side, as a value, and how it is read.
+// The configuration of the web side, as a value, and how it is made.
 //
-// Nothing has a default of its own in code: every value a Config holds came from
-// the text it was read from, so there is one place to read to know what runs. (The
-// resource profiles, which supply the values a file does not, are E3.2.)
+// A configuration is a resource profile (profiles.h) with the file's overrides on
+// top of it. The profile says what the daemon does by default on a machine of a
+// given kind (dedicated cores, shared with real-time work, or very tight); the
+// file says where this machine differs. Nothing is read from anywhere else, and
+// nothing has a default of its own in code: every value a Config holds came from
+// a profile or from the file, so there is one place to read to know what runs.
 //
 // The file is JSON (D4), read strictly, because a configuration that is silently
 // misread is worse than one that is refused:
@@ -40,6 +43,9 @@ namespace config {
 // What a file may be at most: far more than any configuration needs, and a bound
 // on what a mistake (the wrong file) can make the daemon read.
 constexpr std::size_t kMaxConfigBytes = std::size_t{64} * 1024;
+
+// The profile used when the file does not name one.
+constexpr const char* kDefaultProfile = "shared";
 
 enum class SchedulerPolicy {
     kOther,  // SCHED_OTHER: the normal one
@@ -98,6 +104,7 @@ struct LogSettings {
 };
 
 struct Config {
+    std::string profile;  // the profile it was made from
     ServerSettings server;
     BridgeSettings bridge;
     FrontendSettings frontend;
@@ -125,10 +132,18 @@ struct LoadResult {
     bool ok() const { return problems.empty(); }
 };
 
-// The configuration a text describes. The text is a JSON object with every
-// section and every key given: a key that is missing is an error, and so is one
-// that is not known.
+// The configuration a file's text describes: the profile it names (the default
+// one if it names none) with the file's values laid over it. The text is an
+// object; every key in it is optional, and an object given for a section
+// replaces only the keys it contains, so `{"server":{"port":9000}}` changes the
+// port and nothing else. Arrays and scalars replace what they are given for.
+//
+// A "$schema" key at the top is allowed and ignored: that is how editors are
+// pointed at the schema (docs/config/).
 LoadResult load_config(const std::string& text);
+
+// A profile as it is, with no overrides.
+LoadResult load_profile(const std::string& name);
 
 // What is wrong with a Config that was built by hand rather than loaded: the
 // ranges of every field and the constraints between them. load_config() applies

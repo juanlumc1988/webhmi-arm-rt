@@ -26,6 +26,9 @@ add_executable(webhmi_unit_tests
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
     unit/test_config.cpp
+    unit/test_config_layers.cpp
+    unit/test_config_profiles.cpp
+    unit/test_config_schema.cpp
     unit/test_config_strict_json.cpp
     unit/test_daemon.cpp
     unit/test_daemon_options.cpp

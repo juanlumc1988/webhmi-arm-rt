@@ -127,5 +127,21 @@ bool parse_strict(const std::string& text, json* out, std::vector<Diagnostic>* p
     return true;
 }
 
+// Recursion over the nesting of a document that parse_strict() has already
+// limited to kMaxJsonDepth levels.
+void merge_into(json* base, const json& overrides) {  // NOLINT(misc-no-recursion)
+    if (!base->is_object() || !overrides.is_object()) {
+        *base = overrides;
+        return;
+    }
+    for (auto it = overrides.begin(); it != overrides.end(); ++it) {
+        if (base->contains(it.key())) {
+            merge_into(&(*base)[it.key()], it.value());
+        } else {
+            (*base)[it.key()] = it.value();
+        }
+    }
+}
+
 }  // namespace config
 }  // namespace webhmi

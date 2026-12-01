@@ -82,10 +82,11 @@ add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
 webhmi_configure(webhmi_http 17)
 
-# The configuration: a pure library, nothing in it opens a file or touches the
-# process. JSON is included only from its sources.
+# The configuration and the resource profiles: a pure library, nothing in it opens
+# a file or touches the process. JSON is included only from its sources.
 add_library(webhmi_config STATIC
     src/config/config.cpp
+    src/config/profiles.cpp
     src/config/strict_json.cpp)
 add_library(webhmi::config ALIAS webhmi_config)
 target_include_directories(webhmi_config PUBLIC include)
