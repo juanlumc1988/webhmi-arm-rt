@@ -96,6 +96,17 @@ target_link_libraries(webhmi-bench-transport PRIVATE webhmi::bridge Threads::Thr
 webhmi_configure(webhmi-bench-transport 17)
 
 if(WEBHMI_BUILD_SERVER)
+    # The API: the endpoints and the reader of the bridge behind them. JSON is
+    # included only from the sources, not from the public headers.
+    add_library(webhmi_api STATIC
+        src/api/routes.cpp
+        src/api/shm_bridge_reader.cpp)
+    add_library(webhmi::api ALIAS webhmi_api)
+    target_link_libraries(webhmi_api
+        PUBLIC  webhmi::http webhmi::bridge
+        PRIVATE webhmi::core nlohmann_json::nlohmann_json)
+    webhmi_configure(webhmi_api 17)
+
     # The adapter for cpp-httplib. The library is only included from this
     # target's one source file, so the rest of the project never compiles it.
     add_library(webhmi_http_httplib STATIC src/http/httplib_server.cpp)

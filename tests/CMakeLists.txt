@@ -20,6 +20,8 @@ else()
 endif()
 
 add_executable(webhmi_unit_tests
+    unit/test_api_end_to_end.cpp
+    unit/test_api_routes.cpp
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
     unit/test_http_fake_server.cpp
@@ -30,11 +32,13 @@ add_executable(webhmi_unit_tests
     unit/test_platform.cpp
     unit/test_rt_sim.cpp
     unit/test_seqlock.cpp
+    unit/test_shm_bridge_reader.cpp
     unit/test_shm_region.cpp
     unit/test_spsc_ring.cpp
     unit/test_triple_buffer.cpp
     unit/test_version.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::http_httplib webhmi::rt_sim GTest::gtest_main)
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::http_httplib webhmi::api webhmi::rt_sim
+    nlohmann_json::nlohmann_json GTest::gtest_main)
 target_include_directories(webhmi_unit_tests PRIVATE unit)
 # Tests that measure the kernel (page faults) mean nothing when a user-mode
 # emulator is running the binary: they would count the emulator's own.

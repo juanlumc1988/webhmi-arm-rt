@@ -21,8 +21,9 @@
 # tests, the HTTP library only with the server (WEBHMI_BUILD_SERVER).
 #
 # Licences, all compatible with Apache-2.0:
-#   GoogleTest    BSD-3-Clause
-#   cpp-httplib   MIT
+#   GoogleTest      BSD-3-Clause
+#   cpp-httplib     MIT
+#   nlohmann/json   MIT
 
 include(FetchContent)
 
@@ -102,6 +103,13 @@ webhmi_declare(httplib
     https://github.com/yhirose/cpp-httplib.git
     v0.69.0 22a57ffeba9f319d529ae8a1380773eaee591678)
 
+# JSON for the API and, later, the configuration files (D4: JSON, one format).
+# A tag that is annotated: the commit below is the one it points to (`git
+# ls-remote` lists it on the `^{}` line, not on the tag's own line).
+webhmi_declare(nlohmann_json
+    https://github.com/nlohmann/json.git
+    v3.12.0 55f93686c01528224f448c19128836e7df245f72)
+
 # ---- GoogleTest + GoogleMock ------------------------------------------------
 
 if(WEBHMI_BUILD_TESTS)
@@ -130,4 +138,10 @@ if(WEBHMI_BUILD_SERVER)
     FetchContent_MakeAvailable(httplib)
     webhmi_verify(httplib)
     webhmi_as_system(httplib)
+
+    set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+    set(JSON_Install    OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(nlohmann_json)
+    webhmi_verify(nlohmann_json)
+    webhmi_as_system(nlohmann_json)
 endif()
