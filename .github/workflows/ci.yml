@@ -95,11 +95,20 @@ jobs:
       - name: Test
         run: npm test
 
-      - name: Build
-        run: npm run build
+      - name: Build and precompress
+        run: npm run package
 
       - name: Size budget
         run: npm run check-size
+
+      # What `webhmid --static-dir` serves: kept so that the end-to-end check and
+      # packaging use exactly what CI built.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 14
 
   asan-ubsan:
     name: asan + ubsan

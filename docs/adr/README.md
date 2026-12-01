@@ -13,3 +13,4 @@ roadmap's "Decisions and ADRs" section of the milestone PR lists it.
 | [0001](0001-cpp-standard-and-test-framework.md) | C++ standard and test framework | accepted |
 | [0002](0002-rt-web-transport.md) | RT <-> web transport: shared-memory rings | accepted |
 | [0003](0003-front-end-framework-and-size-budget.md) | Front end: Preact, Vite and TypeScript, within 50 KB | accepted |
+| [0004](0004-front-end-delivery.md) | Front end delivery: files on the file system, read once at start | accepted |

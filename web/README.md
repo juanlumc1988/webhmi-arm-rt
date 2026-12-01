@@ -10,7 +10,8 @@ cd web
 npm ci                # exactly what package-lock.json says; fails if it and package.json disagree
 npm run mock          # the API without the device, on http://127.0.0.1:8081
 npm run dev           # the front end with hot reload, /api sent to the mock
-npm run verify        # typecheck, tests, build and the size budget: what CI runs
+npm run verify        # typecheck, tests, build, precompression and the size budget: what CI runs
+npm run package       # build, and a .gz beside each text file: what is deployed
 ```
 
 Node 22 (`.nvmrc`). `npm run dev` sends `/api` to the mock; to develop against a real
@@ -51,6 +52,19 @@ else: its tests validate every response against that document, the same one the 
 held to by the C++ contract test, so the server, the mock and the front end cannot
 disagree without a test failing. `/__mock/*` is a convenience of the mock and not part of
 the API.
+
+## Packaging
+
+`npm run package` builds `dist/` and writes a `.gz` (level 9) beside each text file. That
+directory is what `webhmid` serves, read once at start:
+
+```sh
+webhmid --static-dir web/dist
+```
+
+It sends the `.gz` to a browser that accepts gzip and the file to one that does not, so
+nothing is compressed on the board. It is a directory of files and not embedded in the
+binary ([ADR-0004](../docs/adr/0004-front-end-delivery.md)).
 
 ## The size budget
 
