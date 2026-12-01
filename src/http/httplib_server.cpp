@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <ctime>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -25,11 +26,6 @@ namespace webhmi {
 namespace http {
 
 namespace {
-
-// Connections accepted but not yet being served wait in a queue per worker
-// thread; past it, connections are closed. Bounded, so a burst cannot make the
-// process grow without limit.
-constexpr std::size_t kQueuedConnectionsPerThread = 8;
 
 // The longest path (as the library decodes it) that is passed on. The library's
 // own routing refuses to match a path longer than this, and what it does then is
@@ -80,6 +76,39 @@ void fill(const Response& in, httplib::Response* out) {
     out->body = in.body;
 }
 
+// The threads that serve, with a cap on the connections held. The library's own pool bounds
+// only how many wait for a thread, which makes the number of connections it takes the
+// number of threads plus the size of a queue; this one counts the connections themselves,
+// from the moment one is accepted until it is closed, so that the configured number is the
+// number: the next one is refused, and the library closes it.
+class CappedPool final : public httplib::TaskQueue {
+public:
+    CappedPool(std::size_t threads, std::size_t max_connections)
+        : pool_(threads), max_connections_(max_connections) {}
+
+    bool enqueue(std::function<void()> serve) override {
+        if (open_.fetch_add(1) >= max_connections_) {
+            open_.fetch_sub(1);
+            return false;
+        }
+        const bool queued = pool_.enqueue([this, serve = std::move(serve)] {
+            serve();
+            open_.fetch_sub(1);
+        });
+        if (!queued) {
+            open_.fetch_sub(1);
+        }
+        return queued;
+    }
+
+    void shutdown() override { pool_.shutdown(); }
+
+private:
+    httplib::ThreadPool pool_;  // unbounded queue: the cap above bounds it
+    const std::size_t max_connections_;
+    std::atomic<std::size_t> open_{0};
+};
+
 }  // namespace
 
 struct HttplibServer::Impl {
@@ -111,13 +140,19 @@ bool HttplibServer::start(const ServerConfig& config, Dispatcher dispatcher, std
     if (config.threads == 0) {
         return fail("at least one thread is needed");
     }
+    if (config.max_connections < config.threads) {
+        return fail("max_connections (" + std::to_string(config.max_connections) +
+                    ") is less than the threads (" + std::to_string(config.threads) +
+                    "): not every thread could have a connection");
+    }
 
-    auto impl                 = std::make_unique<Impl>();
-    httplib::Server& server   = impl->server;
-    const std::size_t threads = config.threads;
+    auto impl                         = std::make_unique<Impl>();
+    httplib::Server& server           = impl->server;
+    const std::size_t threads         = config.threads;
+    const std::size_t max_connections = config.max_connections;
 
-    server.new_task_queue = [threads] {
-        return new httplib::ThreadPool(threads, 0, threads * kQueuedConnectionsPerThread);
+    server.new_task_queue = [threads, max_connections] {
+        return new CappedPool(threads, max_connections);
     };
     server.set_read_timeout(std::chrono::milliseconds(config.read_timeout_ms));
     server.set_write_timeout(std::chrono::milliseconds(config.write_timeout_ms));
