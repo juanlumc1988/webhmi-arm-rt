@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -132,7 +133,26 @@ using Adapters = ::testing::Types<http::HttplibServer
                                   http::MongooseServer
 #endif
                                   >;
-TYPED_TEST_SUITE(HttpServerContract, Adapters);
+
+// Names the instantiations after the adapter ("HttpServerContract/Httplib.X") and not by index.
+// It is also the third argument that clang's -Wpedantic wants of the macro (the variadic one).
+struct AdapterName {
+    template <typename T>
+    static std::string GetName(int /*index*/) {
+        if constexpr (std::is_same_v<T, http::HttplibServer>) {
+            return "Httplib";
+        }
+#ifdef WEBHMI_TEST_MONGOOSE
+        else if constexpr (std::is_same_v<T, http::MongooseServer>) {
+            return "Mongoose";
+        }
+#endif
+        else {
+            static_assert(sizeof(T) == 0, "an adapter of the contract without a name");
+        }
+    }
+};
+TYPED_TEST_SUITE(HttpServerContract, Adapters, AdapterName);
 
 }  // namespace
 

@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -39,14 +40,25 @@ using webhmi::testing_support::TcpClient;
 
 namespace {
 
-// The number of threads of this process, from the system: what a WebSocket connection costs
-// in threads is the point of one of the tests.
-std::size_t threads_now() {
-    std::size_t count = 0;
+// The threads of this process, from the system (their ids): what a WebSocket connection costs in
+// threads is the point of one of the tests. Ids and not a count, because a thread that ends while
+// another starts must not hide it.
+using ThreadIds = std::set<std::string>;
+
+ThreadIds threads_now() {
+    ThreadIds ids;
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task", ec)) {
-        (void)entry;
-        ++count;
+        ids.insert(entry.path().filename().string());
+    }
+    return ids;
+}
+
+// How many of the threads now were not in `known`.
+std::size_t threads_since(const ThreadIds& known) {
+    std::size_t count = 0;
+    for (const std::string& id : threads_now()) {
+        count += known.count(id) == 0 ? 1U : 0U;
     }
     return count;
 }
@@ -367,6 +379,7 @@ TEST(HttplibWebSocket, EachConnectionHoldsAThreadOfThePoolForAsLongAsItLasts) {
 // And a thread more for the heartbeat of each, unless it is turned off.
 TEST(HttplibWebSocket, TheHeartbeatCostsAThreadPerConnectionUnlessItIsTurnedOff) {
     for (const time_t ping_interval : {time_t{30}, time_t{0}}) {
+        const ThreadIds outside = threads_now();
         WsServer s(2);
         s.server.set_websocket_ping_interval(ping_interval);
         std::atomic<int> inside{0};
@@ -376,7 +389,12 @@ TEST(HttplibWebSocket, TheHeartbeatCostsAThreadPerConnectionUnlessItIsTurnedOff)
             --inside;
         });
         s.start();
-        const std::size_t before = threads_now();
+        // The server's own threads are the listener and the two of the pool, and the pool is made
+        // by the listener after the server says it is ready: wait for them, or the ones that
+        // follow would be counted as the cost of the connections (as they were under TSan).
+        ASSERT_TRUE(wait_for([&] { return threads_since(outside) >= 3; }, 2000ms))
+            << "the listener and the two threads of the pool";
+        const ThreadIds before = threads_now();
         std::vector<std::unique_ptr<httplib::ws::WebSocketClient>> clients;
         for (int i = 0; i < 2; ++i) {
             clients.push_back(std::make_unique<httplib::ws::WebSocketClient>(s.url()));
@@ -384,13 +402,14 @@ TEST(HttplibWebSocket, TheHeartbeatCostsAThreadPerConnectionUnlessItIsTurnedOff)
             ASSERT_TRUE(clients.back()->connect());
         }
         ASSERT_TRUE(wait_for([&] { return inside.load() == 2; }, 2000ms));
-        const std::size_t extra = threads_now() - before;
         if (ping_interval > 0) {
-            EXPECT_EQ(extra, 2U)
+            ASSERT_TRUE(wait_for([&] { return threads_since(before) >= 2; }, 2000ms))
+                << "a heartbeat thread for each of the two connections";
+            EXPECT_EQ(threads_since(before), 2U)
                 << "interval " << ping_interval
                 << " s: the pool's threads already existed, the heartbeats are new";
         } else {
-            EXPECT_EQ(extra, 0U) << "no heartbeat: no thread beyond the pool's";
+            EXPECT_EQ(threads_since(before), 0U) << "no heartbeat: no thread beyond the pool's";
         }
     }
 }
