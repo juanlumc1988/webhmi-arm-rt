@@ -97,6 +97,8 @@ TEST_F(ConfigSchema, TheSchemaAndTheProgramAgreeOnWhatIsAndIsNotAValidFile) {
         {R"({"resources":{"memory_limit_bytes":0}})", true},
         {R"({"log":{"level":"debug"},"auth":{"mode":"none"}})", true},
         {R"({"server":{"threads":64,"max_connections":1024},"telemetry":{"rate_hz":1000}})", true},
+        {R"({"telemetry":{"slow_client":"drop","slow_client_ms":100}})", true},
+        {R"({"telemetry":{"slow_client":"disconnect","slow_client_ms":600000}})", true},
         // Unknown keys, at each level
         {R"({"thread":4})", false},
         {R"({"server":{"thread":4}})", false},
@@ -122,11 +124,14 @@ TEST_F(ConfigSchema, TheSchemaAndTheProgramAgreeOnWhatIsAndIsNotAValidFile) {
         {R"({"bridge":{"stale_after_ms":0}})", false},
         {R"({"telemetry":{"rate_hz":1001}})", false},
         {R"({"telemetry":{"max_websockets":-1}})", false},
+        {R"({"telemetry":{"slow_client_ms":99}})", false},
+        {R"({"telemetry":{"slow_client_ms":600001}})", false},
         {R"({"resources":{"nice":-1}})", false},
         {R"({"resources":{"nice":20}})", false},
         {R"({"resources":{"cpu_affinity":[1024]}})", false},
         {R"({"resources":{"memory_limit_bytes":68719476737}})", false},
         // Enums
+        {R"({"telemetry":{"slow_client":"ignore"}})", false},
         {R"({"profile":"Shared"})", false},
         {R"({"resources":{"scheduler":"fifo"}})", false},
         {R"({"log":{"level":"trace"}})", false},

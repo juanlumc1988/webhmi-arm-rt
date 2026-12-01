@@ -37,7 +37,7 @@ constexpr Profile kProfiles[] = {
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
   "auth": { "mode": "none" },
-  "telemetry": { "rate_hz": 50, "max_websockets": 16 },
+  "telemetry": { "rate_hz": 50, "max_websockets": 16, "slow_client": "drop", "slow_client_ms": 5000 },
   "resources": {
     "cpu_affinity": [],
     "scheduler": "other",
@@ -60,7 +60,7 @@ constexpr Profile kProfiles[] = {
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
   "auth": { "mode": "none" },
-  "telemetry": { "rate_hz": 2, "max_websockets": 1 },
+  "telemetry": { "rate_hz": 2, "max_websockets": 1, "slow_client": "disconnect", "slow_client_ms": 3000 },
   "resources": {
     "cpu_affinity": [],
     "scheduler": "batch",
@@ -83,7 +83,7 @@ constexpr Profile kProfiles[] = {
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
   "auth": { "mode": "none" },
-  "telemetry": { "rate_hz": 10, "max_websockets": 4 },
+  "telemetry": { "rate_hz": 10, "max_websockets": 4, "slow_client": "disconnect", "slow_client_ms": 5000 },
   "resources": {
     "cpu_affinity": [],
     "scheduler": "other",

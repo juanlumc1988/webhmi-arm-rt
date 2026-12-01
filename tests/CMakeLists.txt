@@ -46,6 +46,7 @@ add_executable(webhmi_unit_tests
     unit/test_spsc_ring.cpp
     unit/test_static_loader.cpp
     unit/test_static_site.cpp
+    unit/test_telemetry_hub.cpp
     unit/test_telemetry_pump.cpp
     unit/test_telemetry_protocol.cpp
     unit/test_triple_buffer.cpp

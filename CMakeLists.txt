@@ -94,6 +94,7 @@ webhmi_configure(webhmi_http 17)
 # WEBHMI_BUILD_SERVER says.
 add_library(webhmi_telemetry STATIC
     src/telemetry/frame.cpp
+    src/telemetry/hub.cpp
     src/telemetry/protocol.cpp
     src/telemetry/pump.cpp)
 add_library(webhmi::telemetry ALIAS webhmi_telemetry)

@@ -604,8 +604,8 @@ TEST(DaemonProcessResources, AMemoryLimitAtTheFloorStillRunsTheDaemonWhateverThe
 #endif
     const TempTree tree;
     tree.write_site("index.html", "<html>hmi</html>");
-    // minimal: one serving thread, so the floor is (1 + 2) * 8 + 8 = 32 MiB.
-    constexpr std::uint64_t kFloor = std::uint64_t{32} * 1024 * 1024;
+    // minimal: one serving thread and one WebSocket, so the floor is (1 + 1 + 3) * 8 + 8 = 48 MiB.
+    constexpr std::uint64_t kFloor = std::uint64_t{48} * 1024 * 1024;
     TempTree::write(tree.outside(), "mem.json",
                     R"({"profile": "minimal", "resources": {"memory_limit_bytes": )" +
                         std::to_string(kFloor) + "}}");

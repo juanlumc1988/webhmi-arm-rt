@@ -12,7 +12,10 @@
 #
 # The figures are where to start, not measurements under real-time load: they are tuned on the
 # hardware (roadmap E7). Measured on an x86_64 host, idle and with the connections of the profile held
-# open: 4 threads, 20 descriptors, 5.3 MB resident.
+# open (before the WebSocket, which adds a thread for each connection and one for the telemetry pump):
+# 20 descriptors, 5.3 MB resident.
+#
+# TasksMax= is the most threads the daemon can have, 9: 2 serving, 4 WebSocket and the three others.
 #
 # CPUs are not set here because which ones belong to the web side depends on the board: see
 # deploy/README.md and deploy/systemd/examples/cpu-affinity.conf.
@@ -38,7 +41,7 @@ Nice=10
 CPUWeight=50
 CPUQuota=100%
 MemoryMax=48M
-TasksMax=12
+TasksMax=16
 LimitNOFILE=128
 
 # Least privilege: no root, no capabilities, nothing writable but /dev/shm (the bridge), no
