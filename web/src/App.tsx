@@ -1,31 +1,51 @@
 import { useEffect, useState } from 'preact/hooks';
 
-type Reach = 'checking' | 'reachable' | 'unreachable';
+import { StatusView } from './views/StatusView';
+import { SystemView } from './views/SystemView';
 
-// The scaffold: it asks the daemon whether it is there. The views replace this.
+const VIEWS = [
+  { id: 'status', label: 'Status' },
+  { id: 'system', label: 'System' },
+] as const;
+
+type ViewId = (typeof VIEWS)[number]['id'];
+
+// The view is in the address (#/status), so that a reload, a bookmark and the back
+// button all keep it. Anything that is not a view is the first one.
+function viewFromHash(hash: string): ViewId {
+  const id = hash.replace(/^#\/?/, '');
+  return VIEWS.find((v) => v.id === id)?.id ?? 'status';
+}
+
 export function App() {
-  const [reach, setReach] = useState<Reach>('checking');
+  const [view, setView] = useState<ViewId>(() => viewFromHash(window.location.hash));
 
   useEffect(() => {
-    const abort = new AbortController();
-    fetch('api/v1/health', { signal: abort.signal, cache: 'no-store' })
-      .then((response) => setReach(response.ok ? 'reachable' : 'unreachable'))
-      .catch(() => {
-        if (!abort.signal.aborted) {
-          setReach('unreachable');
-        }
-      });
-    return () => abort.abort();
+    const onHashChange = () => setView(viewFromHash(window.location.hash));
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   return (
-    <main>
-      <h1>webhmi</h1>
-      <p role="status">
-        {reach === 'checking' && 'Looking for the daemon…'}
-        {reach === 'reachable' && 'The daemon answers.'}
-        {reach === 'unreachable' && 'The daemon does not answer.'}
-      </p>
-    </main>
+    <>
+      <header>
+        <h1>webhmi</h1>
+        <nav aria-label="Views">
+          {VIEWS.map((v) => (
+            <a
+              key={v.id}
+              href={`#/${v.id}`}
+              aria-current={v.id === view ? 'page' : undefined}
+            >
+              {v.label}
+            </a>
+          ))}
+        </nav>
+      </header>
+      <main>
+        {view === 'status' && <StatusView />}
+        {view === 'system' && <SystemView />}
+      </main>
+    </>
   );
 }

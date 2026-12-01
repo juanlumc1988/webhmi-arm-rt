@@ -16,6 +16,24 @@ npm run verify        # typecheck, tests, build and the size budget: what CI run
 Node 22 (`.nvmrc`). `npm run dev` sends `/api` to the mock; to develop against a real
 daemon, `WEBHMI_API=http://board:8080 npm run dev`.
 
+## The views
+
+* **Status** (`#/status`, the first): the state of the real-time side (`Running`, `Not
+  updating`, `Waiting for the first status`, `Real-time side not found`, each with a
+  symbol and words, never colour alone), how old the last status is, its values, and the
+  telemetry queue. It asks once a second.
+* **System** (`#/system`): what is running (program, API and bridge versions).
+
+When the daemon itself does not answer, that is said apart from the state of the
+real-time side (the first is the web side, the second the other process), and the last
+values stay on screen marked as not current. Nothing is asked while the page is hidden.
+Everything that comes from the daemon is checked against the contract at the boundary
+(`src/api/parse.ts`) before any of it is shown.
+
+There is no configuration view yet: it needs an endpoint to show and change the
+configuration, which does not exist (E3.4), and a view over an invented one would be
+fiction. It comes with the endpoint.
+
 ## The mock
 
 `mock/server.mjs` is the API of `webhmid` faked, so the front end can be built and tested

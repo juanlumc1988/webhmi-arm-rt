@@ -21,6 +21,9 @@ export default defineConfig({
   server: {
     proxy: { '/api': api },
   },
+  preview: {
+    proxy: { '/api': api },
+  },
   test: {
     environment: 'happy-dom',
     include: ['tests/**/*.test.{ts,tsx}'],
