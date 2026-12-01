@@ -74,7 +74,7 @@ TEST(HttpResponse, ErrorsHaveOneShapeAndEscapeTheirText) {
 }
 
 TEST(HttpReasonPhrase, KnowsTheStatusesTheApiUsesAndNothingElse) {
-    for (const int status : {200, 304, 400, 404, 405, 413, 500, 503}) {
+    for (const int status : {200, 304, 400, 401, 403, 404, 405, 413, 414, 431, 500, 503}) {
         EXPECT_STRNE(reason_phrase(status), "") << status;
     }
     EXPECT_STREQ(reason_phrase(404), "Not Found");

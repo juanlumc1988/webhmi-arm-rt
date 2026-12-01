@@ -30,6 +30,7 @@ add_executable(webhmi_unit_tests
     unit/test_http_router.cpp
     unit/test_http_types.cpp
     unit/test_latency_stats.cpp
+    unit/test_middleware.cpp
     unit/test_openapi_validator.cpp
     unit/test_platform.cpp
     unit/test_rt_sim.cpp

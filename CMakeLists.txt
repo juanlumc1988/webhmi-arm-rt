@@ -73,7 +73,11 @@ add_library(webhmi_http STATIC
     src/http/router.cpp
     src/http/fake_server.cpp
     src/http/static_site.cpp
-    src/http/static_loader.cpp)
+    src/http/static_loader.cpp
+    src/http/middleware.cpp
+    src/http/auth.cpp
+    src/http/limits.cpp
+    src/http/audit.cpp)
 add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
 webhmi_configure(webhmi_http 17)
