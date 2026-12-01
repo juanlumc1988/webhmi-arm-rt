@@ -114,7 +114,8 @@ Each milestone has a verifiable "done when".
 | **M2** | Hello HMI | A browser shows `/api/v1/status` with data from the RT simulator, and the response validates against OpenAPI; on host and under QEMU. | done (#4-#7) |
 | **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. | done (#9) |
 | **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers would come from E7.4, an open validation for whoever has a board. | done (#10) |
-| **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | next |
+| **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | done (#11) |
+
 | **M6** | Secure | Auth, limits and hardening; the deployment behind a TLS-terminating proxy documented and its loopback-by-default behaviour tested (D8, closed); fuzzing of the request and configuration parsers with no open findings. | |
 | **M7** | Release 1.0.0 | Interfaces versioned and frozen (HTTP API and OpenAPI, WebSocket protocol, configuration schema, bridge contract) and a test that their versions agree; installable artifacts per architecture built and tested in CI; changelog and third-party licence inventory; **the limits written** (what was not tested on a board) in the README, the release notes and [`hardware-validation.md`](hardware-validation.md); the `v1.0.0` tag with its release. Needs no hardware ([ADR-0006](adr/0006-scope-without-target-hardware.md)). | |
 
@@ -227,18 +228,18 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E3.1 | Configuration model + JSON parsing (`nlohmann/json`, D4) + validation, with diagnostics instead of exceptions; optionally a JSON Schema that documents the file for editors (the C++ validation stays authoritative). Pure core, testable on host. | Missing fields, wrong types, ranges, unknown keys (an error, not ignored), comments and trailing commas rejected (strict JSON). |
 | E3.2 | `dedicated`/`shared`/`minimal` profiles as **data** + merge and override. *Golden* tests. | Each profile loads and validates; partial override; nonexistent profile. |
 | E3.3 | `IOsResources` platform layer (affinity, `nice`, policy/priority, `mlock`, `rlimit`) + fake + Linux implementation. | With the fake, the expected call sequence; in CI, real affinity on the runner. |
-| E3.4 | Apply to the server the limits on connections, WebSockets, body, buffers and timeouts. Done for connections, body and timeouts, and `webhmid` applies the profile to its own process (files, memory, CPUs, policy, `nice`) before it serves; the limits on WebSockets and the telemetry rate are validated and wait for E4, which has the layer to apply them to, and no buffer is configurable yet. | Connection N+1 rejected; limits per profile. |
+| E3.4 | Apply to the server the limits on connections, WebSockets, body, buffers and timeouts. Done for connections, body and timeouts, and `webhmid` applies the profile to its own process (files, memory, CPUs, policy, `nice`) before it serves; the limits on WebSockets and the telemetry rate are applied since E4 ([ADR-0007](adr/0007-websocket-layer-and-telemetry-pump.md)): a pool that grows by `max_websockets`, an upgrade refused 503 past it, a pump at `rate_hz`, and the memory floor and `TasksMax=` that count their threads; no buffer is configurable yet. | Connection N+1 rejected; limits per profile. |
 | E3.5 | `deploy/`: systemd units per profile (`CPUAffinity=`, `CPUQuota=`, `CPUWeight=`, `MemoryMax=`, `Nice=`, `TasksMax=`, `LimitNOFILE=`), kernel `cmdline` examples and cpuset partition examples (§7.2). | `systemd-analyze verify` in CI on every unit. |
 
 ### E4. WebSocket and telemetry (M5)
 
 | Item | Content | Tests / edge cases |
 |---|---|---|
-| E4.1 | WebSocket layer (an `IWsServer` interface or an extension of `IHttpServer`) according to M4. | Handshake, ping/pong, close, fragmented messages. |
-| E4.2 | **Telemetry pump**: consumes the SPSC and fans out to N clients at a limited, configurable rate; *coalescing* to the latest value. | Rate respected; N clients; the pump never blocks the RT side. |
-| E4.3 | **Backpressure**: per-slow-client policy (drop oldest / disconnect) with observable counters. | A client that does not read; a client that drops mid-stream. |
-| E4.4 | Versioned message protocol and JSON schema, with a contract test. | Unknown version; malformed messages. |
-| E4.5 | Front end: live telemetry view (after E4.1), with light tests. | Reconnects after a dropped connection; copes with a paused stream. |
+| E4.1 | WebSocket layer according to M4. **Done as events and a handle that never blocks the sender** (`IWsHandler`, `IWsConnection`, set on `IHttpServer`; the connection's pool thread reads and writes in turns, so no thread is added per connection), with an in-memory fake and a contract that the fake and the cpp-httplib adapter both meet ([ADR-0007](adr/0007-websocket-layer-and-telemetry-pump.md)). The Mongoose adapter does not have it. | Handshake, ping/pong, close, fragmented messages. |
+| E4.2 | **Telemetry pump**: consumes the SPSC and fans out to N clients at a limited, configurable rate; *coalescing* to the latest value. Done: one thread, the one consumer of the ring, that keeps taking events off it with nobody connected. | Rate respected; N clients; the pump never blocks the RT side. |
+| E4.3 | **Backpressure**: per-slow-client policy (drop oldest / disconnect) with observable counters. Done: the latest frame replaces the one not yet written (one frame held per client, whatever it does), and `telemetry.slow_client` / `slow_client_ms` say whether it is also disconnected (1013). | A client that does not read; a client that drops mid-stream. |
+| E4.4 | Versioned message protocol and JSON schema, with a contract test. Done: [`telemetry-websocket.md`](api/telemetry-websocket.md) and [`telemetry-websocket.json`](api/telemetry-websocket.json), which the tests hold the daemon, the mock and the page to. | Unknown version; malformed messages. |
+| E4.5 | Front end: live telemetry view (after E4.1), with light tests. Done, with a mock that serves the WebSocket and an end-to-end check against the real daemon. | Reconnects after a dropped connection; copes with a paused stream. |
 
 ### E5. Server spike (M4)
 

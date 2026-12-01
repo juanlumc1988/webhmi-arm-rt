@@ -53,8 +53,9 @@ result is a document and, if it changes anything, a `1.x` release. For `dedicate
          --deadline-us <real deadline> --max-delta-us <agreed> --max-p999-us <agreed>
    ```
 
-   Once the daemon has a WebSocket endpoint (E4), add `--ws-url` and `--ws-clients` with the number
-   the profile admits (`telemetry.max_websockets`).
+   Add `--ws-url ws://<host>:<port>/api/v1/telemetry` and `--ws-clients` with the number the profile
+   admits (`telemetry.max_websockets`): the telemetry is part of what the web side does under load, and
+   `webhmi-ws-load` reads it as the clients of a page would.
 4. **Read the baseline first.** The run makes the baseline (the real-time side and the stress, with no
    web side) before the loaded one. If the baseline already misses the deadline, the board, the kernel
    or the isolation is the problem and the web side has not been tested: fix that first.

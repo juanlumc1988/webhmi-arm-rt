@@ -79,8 +79,9 @@ same configuration, run twice.)
 
 ## Not done here
 
-* The WebSocket clients: the daemon has no WebSocket endpoint until E4 (M5). `webhmi-ws-load` is tested
-  against a server of the library and the script takes `--ws-url` and `--ws-clients` for then.
+* The WebSocket clients: the daemon had no WebSocket endpoint when this was run (E4, M5, added it at
+  `/api/v1/telemetry`; `webhmi-ws-load` has since been run against it, 16 clients at 50 Hz, with no
+  failure). `run-validation.sh` takes `--ws-url` and `--ws-clients`, and the runs above have none.
 * A run on a `PREEMPT_RT` kernel, or on an isolated CPU (`isolcpus`, a cpuset partition): the machine has
   neither. Both are part of E7.4, with the kernel command line of `deploy/README.md`.
 * Hours of running. A 60-second run cannot see a worst case that happens once an hour, and the

@@ -34,8 +34,15 @@ and the procedure for whoever has a board, are in [`docs/hardware-validation.md`
   [`docs/api/openapi.json`](docs/api/openapi.json). A test holds the server to
   that document from both sides: every response it can give validates against
   it, and nothing is served that it does not describe.
+- **The telemetry** (`/api/v1/telemetry`, a WebSocket): what the real-time side produces, pushed to up
+  to `telemetry.max_websockets` clients at most `telemetry.rate_hz` times a second, the latest value of
+  each signal. A pump that is the one consumer of the shared-memory ring, a layer of WebSocket that
+  never lets a sender wait for a client (so a client that does not read costs one frame of memory and
+  nobody else's time), and a protocol with a version, described by
+  [`docs/api/telemetry-websocket.md`](docs/api/telemetry-websocket.md) and held to by the tests. The
+  design is [ADR-0007](docs/adr/0007-websocket-layer-and-telemetry-pump.md).
 - **The front end** (`web/`: Preact, Vite and TypeScript, within a budget of 50 KB
-  gzip, today 10 KB): status and system views, built into static files that
+  gzip, today 13 KB): status, telemetry and system views, built into static files that
   `webhmid` serves precompressed. Node is for building and testing it and is never
   on the device. See [`web/README.md`](web/README.md), which also describes the
   mock of the API for developing without the device, and
