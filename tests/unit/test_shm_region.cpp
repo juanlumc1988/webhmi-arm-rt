@@ -398,14 +398,14 @@ TEST(ShmRegion, MovingTransfersOwnershipExactlyOnce) {
         SharedRegion a;
         ASSERT_TRUE(SharedRegion::create(name.c_str(), defaults(), &a).ok());
         SharedRegion b(std::move(a));
-        EXPECT_FALSE(a.valid());  // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move):
+        EXPECT_FALSE(a.valid());  // NOLINT(bugprone-use-after-move):
                                   // the moved-from state is what is tested
         ASSERT_TRUE(b.valid());
         ASSERT_TRUE(b.telemetry().try_push(event(3)));
 
         SharedRegion c;
         c = std::move(b);
-        EXPECT_FALSE(b.valid());  // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+        EXPECT_FALSE(b.valid());  // NOLINT(bugprone-use-after-move)
         TelemetryEvent got{};
         ASSERT_TRUE(c.telemetry().try_pop(&got));
         EXPECT_EQ(got.sequence, 3U);
