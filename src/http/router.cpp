@@ -136,6 +136,15 @@ bool Router::matches(const Route& route, const std::vector<std::string>& segment
     return true;
 }
 
+std::vector<std::pair<Method, std::string>> Router::routes() const {
+    std::vector<std::pair<Method, std::string>> out;
+    out.reserve(routes_.size());
+    for (const Route& r : routes_) {
+        out.emplace_back(r.method, r.pattern);
+    }
+    return out;
+}
+
 Response Router::dispatch(Request request) const {
     if (request.path.empty() || request.path.front() != '/') {
         return Response::error(400, "bad_request", "the path must begin with '/'");

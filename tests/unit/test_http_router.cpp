@@ -66,6 +66,25 @@ TEST(RouterAdd, RefusesMalformedPatternsAndDuplicatesAndEmptyHandlers) {
     EXPECT_FALSE(r.add(Method::kGet, "/b", Handler())) << "an empty handler";
 }
 
+TEST(RouterRoutes, ListsWhatWasRegisteredInOrderAndNothingElse) {
+    Router r;
+    EXPECT_TRUE(r.routes().empty());
+    r.add(Method::kGet, "/b", text("b"));
+    r.add(Method::kPost, "/a/{id}", text("a"));
+    r.add(Method::kGet, "/a/{id}", text("a"));
+    EXPECT_FALSE(r.add(Method::kGet, "/a/{id}", text("again"))) << "a refused route is not listed";
+    EXPECT_FALSE(r.add(Method::kGet, "/bad{", text("bad")));
+
+    const auto routes = r.routes();
+    ASSERT_EQ(routes.size(), 3U);
+    EXPECT_EQ(routes[0].first, Method::kGet);
+    EXPECT_EQ(routes[0].second, "/b");
+    EXPECT_EQ(routes[1].first, Method::kPost);
+    EXPECT_EQ(routes[1].second, "/a/{id}");
+    EXPECT_EQ(routes[2].first, Method::kGet);
+    EXPECT_EQ(routes[2].second, "/a/{id}");
+}
+
 TEST(RouterDispatch, RunsTheRegisteredHandler) {
     Router r;
     r.add(Method::kGet, "/api/v1/health", text("alive"));

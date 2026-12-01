@@ -20,6 +20,7 @@ else()
 endif()
 
 add_executable(webhmi_unit_tests
+    unit/test_api_contract.cpp
     unit/test_api_end_to_end.cpp
     unit/test_api_routes.cpp
     unit/test_bridge_contract.cpp
@@ -29,6 +30,7 @@ add_executable(webhmi_unit_tests
     unit/test_http_router.cpp
     unit/test_http_types.cpp
     unit/test_latency_stats.cpp
+    unit/test_openapi_validator.cpp
     unit/test_platform.cpp
     unit/test_rt_sim.cpp
     unit/test_seqlock.cpp
@@ -46,6 +48,7 @@ if(CMAKE_CROSSCOMPILING_EMULATOR)
     target_compile_definitions(webhmi_unit_tests PRIVATE WEBHMI_EMULATED=1)
 endif()
 target_compile_definitions(webhmi_unit_tests PRIVATE
+    WEBHMI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
     WEBHMI_EXPECTED_VERSION="${PROJECT_VERSION}"
     WEBHMI_EXPECTED_ARCH="${WEBHMI_EXPECTED_ARCH}"
     WEBHMI_EXPECTED_POINTER_BYTES=${CMAKE_SIZEOF_VOID_P})

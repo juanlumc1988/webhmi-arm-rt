@@ -18,6 +18,7 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "webhmi/http/types.h"
@@ -55,6 +56,10 @@ public:
     // dropped and Content-Length set to what it would have been. Errors are the
     // JSON body of Response::error.
     Response dispatch(Request request) const;
+
+    // The routes registered, as (method, pattern) in registration order. For
+    // tests and documentation to compare with what the API says it offers.
+    std::vector<std::pair<Method, std::string>> routes() const;
 
 private:
     struct Route {
