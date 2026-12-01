@@ -66,6 +66,27 @@ It sends the `.gz` to a browser that accepts gzip and the file to one that does 
 nothing is compressed on the board. It is a directory of files and not embedded in the
 binary ([ADR-0004](../docs/adr/0004-front-end-delivery.md)).
 
+## End to end
+
+`e2e/smoke.mjs` is the "done when" of milestone M2 as a program, from the real parts and
+none of them faked: the RT simulator and `webhmid` as processes, the front end served
+gzipped, and a real browser. It checks that the page loads without an error in the
+console, that it shows the real-time side running and its cycle counter advancing, that
+what the daemon answers to the page validates against `docs/api/openapi.json`, and that
+when the real-time process goes away the page says so and when it comes back, as a new
+process, follows it. The programs are given as commands, so it runs on the host and under
+QEMU (CI runs both):
+
+```sh
+npm run package
+npm run e2e -- --daemon ../build/webhmid --rt-sim ../build/webhmi-rt-sim
+npm run e2e -- --slow 4 \
+    --daemon "qemu-arm -L /usr/arm-linux-gnueabihf ../build-armv7/webhmid" \
+    --rt-sim "qemu-arm -L /usr/arm-linux-gnueabihf ../build-armv7/webhmi-rt-sim"
+```
+
+The browser is the system's Chrome; `WEBHMI_CHROME=/path/to/chrome` names another.
+
 ## The size budget
 
 `npm run check-size` measures the initial load of `dist/` (the HTML and every script and

@@ -110,6 +110,78 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The "done when" of milestone M2, from the real parts and none of them faked: the RT
+  # simulator and webhmid as processes, the front end that the `web` job built, and a
+  # real browser (the runner's Chrome). The same check runs on the host and under
+  # QEMU, where the two programs are the ARM builds and the browser is still the
+  # host's: it shows the status of the real-time side, the page follows it when it goes
+  # away and comes back, and what the daemon answers validates against the OpenAPI.
+  e2e:
+    name: e2e / ${{ matrix.name }}
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: host
+            toolchain: ''
+            emulator: ''
+            slow: 1
+          - name: armv7
+            toolchain: arm-linux-gnueabihf
+            emulator: qemu-arm -L /usr/arm-linux-gnueabihf
+            slow: 4
+          - name: aarch64
+            toolchain: aarch64-linux-gnu
+            emulator: qemu-aarch64 -L /usr/aarch64-linux-gnu
+            slow: 4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          if [ -n "${{ matrix.toolchain }}" ]; then
+            sudo apt-get install -y g++-${{ matrix.toolchain }} qemu-user
+          fi
+
+      - name: Build the daemon and the simulator
+        run: |
+          toolchain=""
+          if [ -n "${{ matrix.toolchain }}" ]; then
+            toolchain="-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/${{ matrix.toolchain }}.cmake"
+          fi
+          cmake -S . -B build -G Ninja $toolchain \
+                -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+                -DWEBHMI_BUILD_TESTS=OFF -DWEBHMI_WERROR=ON
+          cmake --build build --target webhmid webhmi-rt-sim -j
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the front end's tools
+        working-directory: web
+        run: npm ci
+
+      - name: The front end that the web job built
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Run
+        working-directory: web
+        run: |
+          npm run e2e -- --slow ${{ matrix.slow }} \
+              --daemon "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmid" \
+              --rt-sim "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmi-rt-sim"
+
   asan-ubsan:
     name: asan + ubsan
     runs-on: ubuntu-24.04

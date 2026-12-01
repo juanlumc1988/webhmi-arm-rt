@@ -16,6 +16,7 @@
     "build": "vite build",
     "package": "vite build && node scripts/precompress.mjs",
     "check-size": "node scripts/check-size.mjs",
+    "e2e": "node e2e/smoke.mjs",
     "verify": "npm run typecheck && npm test && npm run package && npm run check-size"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
     "@types/node": "22.19.1",
     "ajv": "8.20.0",
     "happy-dom": "20.14.6",
+    "playwright-core": "1.63.0",
     "typescript": "5.9.3",
     "vite": "7.3.8",
     "vitest": "3.2.7"
