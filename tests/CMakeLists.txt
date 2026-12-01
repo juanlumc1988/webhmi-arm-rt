@@ -20,8 +20,8 @@ else()
 endif()
 
 # The tests of what does not need the HTTP server library, built whatever WEBHMI_BUILD_SERVER
-# says: the bridge, the simulator, the configuration, and our own HTTP vocabulary, router and
-# front-end table, none of which includes the library.
+# says: the bridge, the simulator, the configuration, the platform layer, and our own HTTP
+# vocabulary, router and front-end table, none of which includes the library.
 add_executable(webhmi_unit_tests
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
@@ -35,6 +35,7 @@ add_executable(webhmi_unit_tests
     unit/test_http_types.cpp
     unit/test_latency_stats.cpp
     unit/test_openapi_validator.cpp
+    unit/test_os_resources.cpp
     unit/test_platform.cpp
     unit/test_rt_sim.cpp
     unit/test_seqlock.cpp
@@ -44,7 +45,7 @@ add_executable(webhmi_unit_tests
     unit/test_static_site.cpp
     unit/test_triple_buffer.cpp
     unit/test_version.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::config webhmi::rt_sim
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::config webhmi::platform webhmi::rt_sim
     nlohmann_json::nlohmann_json GTest::gtest_main)
 # src/config: the strict reader and the merge are tested on their own, through
 # the private header they have.
