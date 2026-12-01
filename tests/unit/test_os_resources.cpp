@@ -427,22 +427,33 @@ TEST(LinuxOsResources, ThreadsMadeAfterwardsInheritWhatIsAppliedAndEarlierOnesDo
 // takes from `ulimit -s` when the process starts, which the daemon does not choose: measured, the
 // minimal profile at its floor of 32 MiB started with a stack limit of 8 MiB and aborted
 // creating its threads with 16. So the daemon sets it, for the threads it creates from then on.
+//
+// glibc keeps the stacks of threads that ended, and gives one of them to a new thread if it is at
+// least what was asked for and at most four times as much; a forked child has those of the whole
+// test process, which has made threads of the size it started with (8 MiB). So a stack that comes
+// from the cache is bigger than what was asked, by at most four times: the sizes asked for here
+// are small enough that the size the process started with (anything from 1 MiB up) is more than
+// four times them, and the assertion is that the stack is in [asked, four times asked].
 TEST(LinuxOsResources, ThreadsMadeAfterwardsHaveTheStackAskedForWhateverTheProcessHad) {
-    EXPECT_EQ(in_child([] {
-                  LinuxOsResources os;
-                  constexpr std::size_t kOne   = std::size_t{1} * 1024 * 1024;
-                  constexpr std::size_t kThree = std::size_t{3} * 1024 * 1024;
-                  if (!os.set_thread_stack(kOne).ok || stack_of_a_new_thread() != kOne) {
-                      return 10;
-                  }
-                  if (!os.set_thread_stack(kThree).ok || stack_of_a_new_thread() != kThree) {
-                      return 11;
-                  }
-                  // What cannot be a stack is refused, and the last good size is still the one.
-                  if (os.set_thread_stack(1).ok || os.set_thread_stack(0).ok) {
-                      return 12;
-                  }
-                  return stack_of_a_new_thread() == kThree ? 0 : 13;
-              }),
-              0);
+    EXPECT_EQ(
+        in_child([] {
+            LinuxOsResources os;
+            constexpr std::size_t kSmall  = std::size_t{256} * 1024;
+            constexpr std::size_t kLarger = std::size_t{512} * 1024;
+            const auto is_about           = [](std::size_t got, std::size_t asked) {
+                return got >= asked && got <= 4 * asked;
+            };
+            if (!os.set_thread_stack(kSmall).ok || !is_about(stack_of_a_new_thread(), kSmall)) {
+                return 10;
+            }
+            if (!os.set_thread_stack(kLarger).ok || !is_about(stack_of_a_new_thread(), kLarger)) {
+                return 11;
+            }
+            // What cannot be a stack is refused, and the last good size is still the one.
+            if (os.set_thread_stack(1).ok || os.set_thread_stack(0).ok) {
+                return 12;
+            }
+            return is_about(stack_of_a_new_thread(), kLarger) ? 0 : 13;
+        }),
+        0);
 }

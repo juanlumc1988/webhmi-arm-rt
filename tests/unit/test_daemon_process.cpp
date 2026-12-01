@@ -8,6 +8,7 @@
 // side to an HTTP client.
 
 #include <netinet/in.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -609,9 +610,16 @@ TEST(DaemonProcessResources, AMemoryLimitAtTheFloorStillRunsTheDaemonWhateverThe
                     R"({"profile": "minimal", "resources": {"memory_limit_bytes": )" +
                         std::to_string(kFloor) + "}}");
 
-    const char* const kPrlimit                     = "/usr/bin/prlimit";
+    const char* const kPrlimit = "/usr/bin/prlimit";
+    constexpr rlim_t kBigStack = rlim_t{64} * 1024 * 1024;
+    // Raising the soft limit needs a hard limit that allows it: a shell that was started with
+    // `ulimit -s 8192` set both, and there the variant with a bigger stack cannot be made.
+    rlimit stack_limit;
+    const bool may_raise_stack =
+        ::getrlimit(RLIMIT_STACK, &stack_limit) == 0 &&
+        (stack_limit.rlim_max == RLIM_INFINITY || stack_limit.rlim_max >= kBigStack);
     std::vector<std::vector<std::string>> prefixes = {{}};  // as the test runs
-    if (::access(kPrlimit, X_OK) == 0) {
+    if (may_raise_stack && ::access(kPrlimit, X_OK) == 0) {
         prefixes.push_back({kPrlimit, "--stack=67108864"});
     }
     for (const std::vector<std::string>& prefix : prefixes) {
