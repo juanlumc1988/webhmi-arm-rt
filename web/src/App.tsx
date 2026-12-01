@@ -6,9 +6,11 @@ import { useEffect, useState } from 'preact/hooks';
 
 import { StatusView } from './views/StatusView';
 import { SystemView } from './views/SystemView';
+import { TelemetryView } from './views/TelemetryView';
 
 const VIEWS = [
   { id: 'status', label: 'Status' },
+  { id: 'telemetry', label: 'Telemetry' },
   { id: 'system', label: 'System' },
 ] as const;
 
@@ -48,6 +50,7 @@ export function App() {
       </header>
       <main>
         {view === 'status' && <StatusView />}
+        {view === 'telemetry' && <TelemetryView />}
         {view === 'system' && <SystemView />}
       </main>
     </>

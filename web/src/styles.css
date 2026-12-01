@@ -148,3 +148,26 @@ meter {
   width: 10rem;
   vertical-align: middle;
 }
+
+/* The telemetry: a table of the latest value of each signal, and a line of its last values. */
+.signals {
+  border-collapse: collapse;
+  margin: 1rem 0;
+}
+
+.signals th,
+.signals td {
+  padding: 0.25rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.signals .number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend {
+  display: block;
+  color: var(--muted);
+}

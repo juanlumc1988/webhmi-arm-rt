@@ -58,8 +58,8 @@ describe('the application', () => {
   it('has a navigation with a name, and one link for each view', () => {
     render(<App />);
     const nav = screen.getByRole('navigation', { name: 'Views' });
-    expect(nav.querySelectorAll('a').length).toBe(2);
-    expect([...nav.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/status', '#/system']);
+    expect(nav.querySelectorAll('a').length).toBe(3);
+    expect([...nav.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/status', '#/telemetry', '#/system']);
   });
 
   it('follows the address: a view in it is the view shown, and the link says so', async () => {
