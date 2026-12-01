@@ -143,6 +143,8 @@ const char* reason_phrase(int status) {
         return "Request Timeout";
     case 413:
         return "Payload Too Large";
+    case 426:
+        return "Upgrade Required";
     case 414:
         return "URI Too Long";
     case 429:

@@ -98,9 +98,10 @@ public:
     // ---- WebSocket (docs/adr/0007). Optional: a server that does not have it says so.
 
     // Sets the handler of the connections upgraded on `path` (an exact path, not a pattern), to be
-    // done before start(). The server keeps the handler alive as long as it runs. False, with a
-    // reason in `*error` if given, if the server cannot (it has no WebSocket, it is running, the
-    // path is not an absolute path, there is one already).
+    // done before start(), and again if the server is stopped: the new one takes the place of the
+    // one set before. A null handler removes the endpoint. The server keeps the handler alive as
+    // long as it runs. False, with a reason in `*error` if given, if the server cannot (it has no
+    // WebSocket, it is running, the path is not an absolute path).
     virtual bool set_websocket(const std::string& /*path*/,
                                const std::shared_ptr<IWsHandler>& /*handler*/, std::string* error) {
         if (error != nullptr) {

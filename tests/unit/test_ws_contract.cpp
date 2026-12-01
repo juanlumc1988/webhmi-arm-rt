@@ -717,12 +717,30 @@ TYPED_TEST(WsContract, AnEndpointWithNoRoomForConnectionsIsRefusedAtStart) {
     EXPECT_NE(error.find("max_websockets"), std::string::npos) << error;
 }
 
-TYPED_TEST(WsContract, TheEndpointIsSetBeforeStartingAndOnce) {
+TYPED_TEST(WsContract, TheEndpointIsSetWhileTheServerIsStoppedAndCanBeReplacedOrRemoved) {
     ASSERT_TRUE(this->start());
     std::string error;
     EXPECT_FALSE(this->rig.server.set_websocket("/other", this->handler, &error))
         << "while running";
+    EXPECT_NE(error.find("stopped"), std::string::npos) << error;
     this->rig.stop();
-    EXPECT_FALSE(this->rig.server.set_websocket("/other", this->handler, &error)) << "there is one";
-    EXPECT_NE(error.find("already"), std::string::npos) << error;
+    EXPECT_FALSE(this->rig.server.set_websocket("relative", this->handler, &error))
+        << "an absolute path";
+
+    // Replaced: the new path and the new handler serve, and the old path no longer does.
+    const auto second = std::make_shared<Recorder>();
+    ASSERT_TRUE(this->rig.server.set_websocket("/other", second, &error)) << error;
+    ASSERT_TRUE(this->rig.server.start(base_config(), nothing_here(), &error)) << error;
+    EXPECT_EQ(this->rig.connect("/ws")->status(), 404);
+    EXPECT_EQ(this->rig.connect("/other")->status(), 101);
+    EXPECT_TRUE(wait_for([&] { return second->count("open") == 1; }, 3000ms));
+    EXPECT_EQ(this->handler->count("open"), 0U) << "not the first handler";
+
+    // Removed: nothing is upgraded at all, and no room for WebSockets is needed.
+    this->rig.stop();
+    ASSERT_TRUE(this->rig.server.set_websocket("/other", nullptr, &error)) << error;
+    ServerConfig none   = base_config();
+    none.max_websockets = 0;
+    ASSERT_TRUE(this->rig.server.start(none, nothing_here(), &error)) << error;
+    EXPECT_EQ(this->rig.connect("/other")->status(), 404);
 }

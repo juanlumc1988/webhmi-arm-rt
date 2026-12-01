@@ -11,12 +11,8 @@
 
 #include <cstdint>
 #include <exception>
-#include <fstream>
-#include <ios>
 #include <limits>
 #include <memory>
-#include <sstream>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -27,6 +23,7 @@
 
 #include "openapi_validator.h"
 #include "webhmi/telemetry/frame.h"
+#include "ws_schema.h"
 
 namespace {
 
@@ -38,17 +35,6 @@ using webhmi::telemetry::parse_client_message;
 using webhmi::telemetry::SignalSample;
 using webhmi::testing_support::OpenApiValidator;
 
-Json load_document() {
-    const std::string path = std::string(WEBHMI_SOURCE_DIR) + "/docs/api/telemetry-websocket.json";
-    const std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot open " + path);
-    }
-    std::stringstream text;
-    text << in.rdbuf();
-    return Json::parse(text.str());
-}
-
 Json ref(const std::string& name) {
     return Json{{"$ref", "#/components/schemas/" + name}};
 }
@@ -57,7 +43,8 @@ class TelemetryProtocol : public ::testing::Test {
 protected:
     void SetUp() override {
         try {
-            validator_ = std::make_unique<OpenApiValidator>(load_document());
+            validator_ = std::make_unique<OpenApiValidator>(
+                webhmi::testing_support::load_telemetry_document());
         } catch (const std::exception& e) {
             FAIL() << "cannot load docs/api/telemetry-websocket.json: " << e.what();
         }

@@ -271,16 +271,15 @@ bool FakeHttpServer::set_websocket(const std::string& path,
         return false;
     };
     if (running_) {
-        return fail("the WebSocket endpoint is set before the server starts");
+        return fail("the WebSocket endpoint is set while the server is stopped");
+    }
+    if (!handler) {
+        ws_path_.clear();
+        ws_handler_.reset();
+        return true;
     }
     if (path.empty() || path.front() != '/') {
         return fail("the WebSocket path is not an absolute path");
-    }
-    if (!handler) {
-        return fail("no handler");
-    }
-    if (ws_handler_) {
-        return fail("a WebSocket endpoint is set already");
     }
     ws_path_    = path;
     ws_handler_ = handler;

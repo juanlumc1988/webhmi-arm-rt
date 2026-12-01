@@ -85,6 +85,7 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_api_end_to_end.cpp
         unit/test_api_routes.cpp
         unit/test_daemon.cpp
+        unit/test_daemon_telemetry.cpp
         unit/test_daemon_options.cpp
         unit/test_daemon_process.cpp
         unit/test_httplib_server.cpp

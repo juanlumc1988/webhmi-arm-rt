@@ -4,6 +4,8 @@
 
 #include "webhmi/daemon/daemon.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -20,10 +22,84 @@
 #include "webhmi/http/server.h"
 #include "webhmi/http/static_site.h"
 #include "webhmi/http/types.h"
+#include "webhmi/http/websocket.h"
 #include "webhmi/platform/apply_resources.h"
+#include "webhmi/telemetry/hub.h"
+#include "webhmi/telemetry/pump.h"
 
 namespace webhmi {
 namespace daemon {
+
+namespace {
+
+// Where the telemetry WebSocket is (docs/api/telemetry-websocket.md).
+constexpr const char* kTelemetryPath = "/api/v1/telemetry";
+
+// With nothing to send, or nobody to send it to, there is no endpoint and no pump.
+bool telemetry_enabled(const config::Config& config) {
+    return config.telemetry.rate_hz > 0 && config.telemetry.max_websockets > 0;
+}
+
+// What a plain GET of the WebSocket's path is answered: this is not where a page reads, and a
+// 404 would say that nothing is here.
+http::Response upgrade_required(const http::Request& /*request*/) {
+    http::Response response = http::Response::error(
+        426, "upgrade_required", "this is a WebSocket: connect to it with ws:// and not GET");
+    response.set_header("Upgrade", "websocket");
+    response.set_header("Connection", "Upgrade");
+    return response;
+}
+
+// How often the thread of a connection comes round to write what has been queued for it: twice in
+// the period of the telemetry, so that a frame waits for the thread for a fraction of it, and no
+// more than every 5 ms (a wake-up for each connection) nor less than every 100 ms.
+std::uint32_t drain_interval_ms(std::uint32_t rate_hz) {
+    constexpr std::uint32_t kLeast = 5;
+    constexpr std::uint32_t kMost  = 100;
+    const std::uint32_t period_ms  = rate_hz == 0 ? kMost : 1000U / rate_hz;
+    return std::min(std::max(period_ms / 2U, kLeast), kMost);
+}
+
+// The limits of the profile, as the server takes them.
+http::ServerConfig server_config(const config::Config& config, bool telemetry) {
+    http::ServerConfig server;
+    server.host                 = config.server.listen;
+    server.port                 = config.server.port;
+    server.threads              = config.server.threads;
+    server.max_connections      = config.server.max_connections;
+    server.max_body_bytes       = config.server.max_body_bytes;
+    server.read_timeout_ms      = config.server.read_timeout_ms;
+    server.write_timeout_ms     = config.server.write_timeout_ms;
+    server.idle_timeout_ms      = config.server.idle_timeout_ms;
+    server.max_websockets       = telemetry ? config.telemetry.max_websockets : 0U;
+    server.ws_drain_interval_ms = drain_interval_ms(config.telemetry.rate_hz);
+    return server;
+}
+
+// The clients of the telemetry. Who may connect is decided by the same chain of middleware as every
+// other request (limits, authentication): a request that gets to its end is let through, and the
+// answer of the step that stopped it is the refusal.
+std::shared_ptr<telemetry::Hub> make_hub(const config::Config& config,
+                                         const http::MiddlewareChain& chain) {
+    telemetry::HubOptions options;
+    options.slow_client    = config.telemetry.slow_client == config::SlowClientPolicy::kDisconnect
+                                 ? telemetry::SlowClientPolicy::kDisconnect
+                                 : telemetry::SlowClientPolicy::kDrop;
+    options.slow_client_ms = config.telemetry.slow_client_ms;
+    constexpr int kLetThrough = 101;
+    const http::Handler admit = chain.wrap([](const http::Request& /*request*/) {
+        http::Response response;
+        response.status = kLetThrough;
+        return response;
+    });
+    return std::make_shared<telemetry::Hub>(options, [admit](const http::Request& request) {
+        http::Response answer = admit(request);
+        return answer.status == kLetThrough ? http::WsAdmission::accepted()
+                                            : http::WsAdmission::refused(std::move(answer));
+    });
+}
+
+}  // namespace
 
 Daemon::Daemon() = default;
 
@@ -57,16 +133,8 @@ bool Daemon::start(const config::Config& config, std::string* error) {
 
     // First, before anything exists to be affected and before the server's threads do: all of
     // what the daemon does then runs under the limits, and its threads inherit the rest.
-    if (dependencies_.os != nullptr) {
-        const platform::ApplyReport applied = platform::apply_resources(config, dependencies_.os);
-        for (const platform::AppliedStep& step : applied.steps) {
-            if (step.result.ok) {
-                say(config::LogLevel::kInfo, "applied: " + step.what);
-            }
-        }
-        if (!applied.ok()) {
-            return fail("cannot apply the resource settings: " + applied.failure());
-        }
+    if (!apply_process_resources(config, error)) {
+        return false;
     }
 
     if (!bridge::SharedRegion::valid_name(config.bridge.region.c_str())) {
@@ -108,6 +176,10 @@ bool Daemon::start(const config::Config& config, std::string* error) {
     if (!api::register_routes(&router, reader.get(), api_config)) {
         return fail("the API routes could not be registered");
     }
+    const bool telemetry = telemetry_enabled(config);
+    if (telemetry && !router.add(http::Method::kGet, kTelemetryPath, upgrade_required)) {
+        return fail("the telemetry route could not be registered");
+    }
 
     reader_        = std::move(reader);
     authenticator_ = std::move(authenticator);
@@ -125,25 +197,71 @@ bool Daemon::start(const config::Config& config, std::string* error) {
     chain.use(http::authenticate(authenticator_.get()));
     handler_ =
         chain.wrap([this](const http::Request& request) { return router_.dispatch(request); });
-
-    // The limits of the profile, as the server takes them.
-    http::ServerConfig server;
-    server.host             = config.server.listen;
-    server.port             = config.server.port;
-    server.threads          = config.server.threads;
-    server.max_connections  = config.server.max_connections;
-    server.max_body_bytes   = config.server.max_body_bytes;
-    server.read_timeout_ms  = config.server.read_timeout_ms;
-    server.write_timeout_ms = config.server.write_timeout_ms;
-    server.idle_timeout_ms  = config.server.idle_timeout_ms;
-    if (!server_.start(server, handler_, &reason)) {
+    hub_ = telemetry ? make_hub(config, chain) : nullptr;
+    // A null handler takes the endpoint away, as a daemon started again without telemetry needs.
+    if (!server_.set_websocket(kTelemetryPath, hub_, &reason)) {
+        hub_.reset();
         handler_ = http::Handler();
         return fail(reason);
+    }
+
+    if (!server_.start(server_config(config, telemetry), handler_, &reason)) {
+        hub_.reset();
+        handler_ = http::Handler();
+        return fail(reason);
+    }
+
+    // The pump is made last, once the server is listening: it is a thread that runs under what was
+    // applied, and one that the system may refuse (a limit on the tasks of the process).
+    if (telemetry) {
+        if (!start_pump(config, &reason)) {
+            server_.stop();
+            hub_.reset();
+            handler_ = http::Handler();
+            return fail(reason);
+        }
+        say(config::LogLevel::kInfo,
+            "telemetry: " + std::to_string(config.telemetry.rate_hz) + " Hz to up to " +
+                std::to_string(config.telemetry.max_websockets) + " clients at " + kTelemetryPath);
     }
     return true;
 }
 
+bool Daemon::apply_process_resources(const config::Config& config, std::string* error) const {
+    if (dependencies_.os == nullptr) {
+        return true;
+    }
+    const platform::ApplyReport applied = platform::apply_resources(config, dependencies_.os);
+    for (const platform::AppliedStep& step : applied.steps) {
+        // error is the lowest number: a line is shown if it is at least as serious as the level.
+        if (step.result.ok && dependencies_.log && config::LogLevel::kInfo <= config.log.level) {
+            dependencies_.log(config::LogLevel::kInfo, "applied: " + step.what);
+        }
+    }
+    if (!applied.ok()) {
+        if (error != nullptr) {
+            *error = "cannot apply the resource settings: " + applied.failure();
+        }
+        return false;
+    }
+    return true;
+}
+
+bool Daemon::start_pump(const config::Config& config, std::string* error) {
+    telemetry::PumpOptions options;
+    options.rate_hz = config.telemetry.rate_hz;
+    pump_           = std::make_unique<telemetry::Pump>(reader_.get(), hub_.get(), options);
+    if (pump_->start(error)) {
+        return true;
+    }
+    pump_.reset();
+    return false;
+}
+
 void Daemon::stop() {
+    if (pump_ != nullptr) {
+        pump_->stop();  // first: nothing more is given to the clients the server is about to end
+    }
     server_.stop();
 }
 
