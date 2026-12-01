@@ -82,7 +82,8 @@ add_library(webhmi_http STATIC
     src/http/middleware.cpp
     src/http/auth.cpp
     src/http/limits.cpp
-    src/http/audit.cpp)
+    src/http/audit.cpp
+    src/http/ws_support.cpp)
 add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
 webhmi_configure(webhmi_http 17)
@@ -154,7 +155,7 @@ if(WEBHMI_BUILD_SERVER)
 
     # The adapter for cpp-httplib. The library is only included from this
     # target's one source file, so the rest of the project never compiles it.
-    add_library(webhmi_http_httplib STATIC src/http/httplib_server.cpp)
+    add_library(webhmi_http_httplib STATIC src/http/httplib/httplib_server.cpp)
     add_library(webhmi::http_httplib ALIAS webhmi_http_httplib)
     target_link_libraries(webhmi_http_httplib PUBLIC webhmi::http PRIVATE httplib::httplib)
     webhmi_configure(webhmi_http_httplib 17)

@@ -35,11 +35,17 @@ public:
     TcpClient(const TcpClient&)            = delete;
     TcpClient& operator=(const TcpClient&) = delete;
 
-    bool connect_to(std::uint16_t port) {
+    // `receive_buffer_bytes` above 0 sets the size of the receive buffer before connecting: a
+    // client that is slow to read is only one if its buffer, and the sender's, can fill.
+    bool connect_to(std::uint16_t port, int receive_buffer_bytes = 0) {
         close();
         fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         if (fd_ < 0) {
             return false;
+        }
+        if (receive_buffer_bytes > 0) {
+            ::setsockopt(fd_, SOL_SOCKET, SO_RCVBUF, &receive_buffer_bytes,
+                         sizeof(receive_buffer_bytes));
         }
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
@@ -87,6 +93,26 @@ public:
             }
             out.append(buffer, static_cast<std::size_t>(n));
         }
+    }
+
+    // Waits up to `timeout_ms` for bytes and appends what arrives to `*out`. 1: some arrived; 0:
+    // none within the time; -1: the peer has closed the connection, or it failed.
+    int recv_some(std::string* out, int timeout_ms) {
+        pollfd p{fd_, POLLIN, 0};
+        const int ready = ::poll(&p, 1, timeout_ms);
+        if (ready < 0) {
+            return 0;  // a signal: the caller asks again
+        }
+        if (ready == 0) {
+            return 0;
+        }
+        char buffer[4096];
+        const ssize_t n = ::recv(fd_, buffer, sizeof(buffer), 0);
+        if (n <= 0) {
+            return -1;
+        }
+        out->append(buffer, static_cast<std::size_t>(n));
+        return 1;
     }
 
     // True if the peer closes the connection within `timeout_ms`; any bytes it

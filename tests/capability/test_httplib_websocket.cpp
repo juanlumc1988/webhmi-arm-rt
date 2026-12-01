@@ -18,12 +18,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
-#include <filesystem>
 #include <functional>
 #include <memory>
-#include <set>
+#include <mutex>
 #include <string>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -32,36 +30,17 @@
 
 #include "child_process.h"
 #include "tcp_client.h"
+#include "thread_ids.h"
 
 using namespace std::chrono_literals;
 using webhmi::testing_support::ChildProcess;
 using webhmi::testing_support::command_for;
 using webhmi::testing_support::TcpClient;
+using webhmi::testing_support::ThreadIds;
+using webhmi::testing_support::threads_now;
+using webhmi::testing_support::threads_since;
 
 namespace {
-
-// The threads of this process, from the system (their ids): what a WebSocket connection costs in
-// threads is the point of one of the tests. Ids and not a count, because a thread that ends while
-// another starts must not hide it.
-using ThreadIds = std::set<std::string>;
-
-ThreadIds threads_now() {
-    ThreadIds ids;
-    std::error_code ec;
-    for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task", ec)) {
-        ids.insert(entry.path().filename().string());
-    }
-    return ids;
-}
-
-// How many of the threads now were not in `known`.
-std::size_t threads_since(const ThreadIds& known) {
-    std::size_t count = 0;
-    for (const std::string& id : threads_now()) {
-        count += known.count(id) == 0 ? 1U : 0U;
-    }
-    return count;
-}
 
 template <typename Condition> bool wait_for(Condition condition, std::chrono::milliseconds limit) {
     const auto deadline = std::chrono::steady_clock::now() + limit;
@@ -147,12 +126,13 @@ std::string client_frame(std::uint8_t opcode, bool fin, const std::string& paylo
 }
 
 // The handshake of RFC 6455 section 1.3, whose key and answer are the RFC's own.
-bool handshake(TcpClient* client, std::uint16_t port, std::string* answer) {
+bool handshake(TcpClient* client, std::uint16_t port, std::string* answer,
+               int receive_buffer_bytes = 0) {
     const std::string request =
         "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port) +
         "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
         "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
-    if (!client->connect_to(port) || !client->send_all(request)) {
+    if (!client->connect_to(port, receive_buffer_bytes) || !client->send_all(request)) {
         return false;
     }
     // The answer ends at the blank line; nothing follows until a frame is sent.
@@ -490,6 +470,142 @@ std::string last_number_after(const std::string& text, const std::string& key) {
 }
 
 }  // namespace
+
+// ---- what the adapter of E4.1 relies on (docs/adr/0007)
+// ------------------------------------------
+//
+// The thread of a connection reads and writes in turns, so a read has to be able to give up and be
+// resumed, a write from another thread has to be safe, and a write to a peer that does not read has
+// to be bounded by the write timeout and not hang.
+
+TEST(HttplibWebSocket, AReadWithATimeoutGivesUpAndGoesOnWhereItWas) {
+    WsServer s(2);
+    std::atomic<int> timeouts{0};
+    std::atomic<int> messages{0};
+    s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
+        ws.set_read_timeout(30ms);
+        std::string message;
+        for (;;) {
+            const httplib::ws::ReadResult r = ws.read(message);
+            if (r == httplib::ws::Timeout) {
+                ++timeouts;
+            } else if (r == httplib::ws::Text) {
+                ++messages;
+                ws.send(message);
+            } else {
+                return;
+            }
+        }
+    });
+    s.start();
+    httplib::ws::WebSocketClient client(s.url());
+    client.set_websocket_ping_interval(0);
+    ASSERT_TRUE(client.connect());
+    ASSERT_TRUE(wait_for([&] { return timeouts.load() >= 3; }, 3000ms))
+        << "it comes back while nothing is sent";
+    ASSERT_TRUE(client.send(std::string("after the waiting")));
+    std::string back;
+    ASSERT_EQ(client.read(back), httplib::ws::Text);
+    EXPECT_EQ(back, "after the waiting") << "and the connection was never harmed by it";
+    EXPECT_EQ(messages.load(), 1);
+}
+
+TEST(HttplibWebSocket, ASendFromAnotherThreadWhileTheHandlerReadsIsSafeAndArrives) {
+    WsServer s(2);
+    std::mutex mutex;
+    httplib::ws::WebSocket* connection = nullptr;
+    std::atomic<bool> in_handler{false};
+    s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
+        ws.set_read_timeout(20ms);
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            connection = &ws;
+        }
+        in_handler = true;
+        std::string message;
+        while (true) {
+            const httplib::ws::ReadResult r = ws.read(message);
+            if (r == httplib::ws::Fail) {
+                break;
+            }
+            if (r == httplib::ws::Text) {
+                ws.send("echo " + message);
+            }
+        }
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            connection = nullptr;
+        }
+        in_handler = false;
+    });
+    s.start();
+    httplib::ws::WebSocketClient client(s.url());
+    client.set_websocket_ping_interval(0);
+    ASSERT_TRUE(client.connect());
+    ASSERT_TRUE(wait_for([&] { return in_handler.load(); }, 2000ms));
+    // Another thread writes while the handler's thread is reading and answering.
+    std::thread writer([&] {
+        for (int i = 0; i < 50; ++i) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            if (connection != nullptr) {
+                connection->send("pushed " + std::to_string(i));
+            }
+        }
+    });
+    for (int i = 0; i < 20; ++i) {
+        ASSERT_TRUE(client.send("m" + std::to_string(i)));
+    }
+    writer.join();
+    int pushed = 0;
+    int echoed = 0;
+    std::string got;
+    while (pushed < 50 || echoed < 20) {
+        ASSERT_EQ(client.read(got), httplib::ws::Text)
+            << pushed << " pushed, " << echoed << " echoed";
+        (got.compare(0, 6, "pushed") == 0 ? pushed : echoed)++;
+    }
+    EXPECT_EQ(pushed, 50);
+    EXPECT_EQ(echoed, 20);
+}
+
+TEST(HttplibWebSocket, ASendToAPeerThatDoesNotReadBlocksForTheWriteTimeoutAndThenFails) {
+    WsServer s(2);
+    s.server.set_write_timeout(std::chrono::milliseconds(300));
+    std::atomic<bool> failed{false};
+    std::atomic<bool> go{false};
+    std::atomic<long> failing_send_ms{0};
+    std::atomic<long> bytes{0};
+    s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
+        // The client's handshake reads until the server falls silent: send nothing until it is
+        // done.
+        while (!go.load()) {
+            std::this_thread::sleep_for(1ms);
+        }
+        const std::string chunk(std::size_t{64} * 1024, 'x');
+        // The kernel takes a few megabytes before a send blocks: more than that is sent, and the
+        // time of the one that fails is the one that counts.
+        for (int i = 0; i < 2048 && !failed.load(); ++i) {
+            const auto before = std::chrono::steady_clock::now();
+            if (!ws.send(chunk)) {
+                failing_send_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                      std::chrono::steady_clock::now() - before)
+                                      .count();
+                failed = true;
+            } else {
+                bytes += static_cast<long>(chunk.size());
+            }
+        }
+    });
+    s.start();
+    TcpClient client;
+    std::string answer;
+    ASSERT_TRUE(handshake(&client, static_cast<std::uint16_t>(s.port), &answer, 4096)) << answer;
+    go = true;  // and from here the client never reads
+    ASSERT_TRUE(wait_for([&] { return failed.load(); }, 20000ms))
+        << bytes.load() << " bytes sent and no failure";
+    EXPECT_GE(failing_send_ms.load(), 250) << "it waited for the write timeout";
+    EXPECT_LE(failing_send_ms.load(), 3000) << "and no longer than that, however slow the machine";
+}
 
 TEST(WsLoad, OpensTheClientsReadsWhatIsPushedAndSaysSo) {
     WsServer s(8);

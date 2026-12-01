@@ -47,7 +47,8 @@ add_executable(webhmi_unit_tests
     unit/test_static_loader.cpp
     unit/test_static_site.cpp
     unit/test_triple_buffer.cpp
-    unit/test_version.cpp)
+    unit/test_version.cpp
+    unit/test_ws_support.cpp)
 target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::config webhmi::platform webhmi::rt_sim
     webhmi::rt_eval nlohmann_json::nlohmann_json GTest::gtest_main)
 # src/config: the strict reader and the merge are tested on their own, through
@@ -84,12 +85,14 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_daemon_options.cpp
         unit/test_daemon_process.cpp
         unit/test_httplib_server.cpp
+        unit/test_httplib_ws.cpp
         unit/test_http_server_contract.cpp
         capability/test_httplib_websocket.cpp
         unit/test_middleware.cpp
         unit/test_server_bench.cpp
         unit/test_shm_bridge_reader.cpp
-        unit/test_static_end_to_end.cpp)
+        unit/test_static_end_to_end.cpp
+        unit/test_ws_contract.cpp)
     target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon
         webhmi_bench_app httplib::httplib)
     add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim webhmi-bench-httplib webhmi-bench-baseline
