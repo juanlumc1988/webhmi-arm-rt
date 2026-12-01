@@ -11,6 +11,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -115,4 +116,61 @@ TEST(ServerBenchProcess, ABadOptionIsRefusedBeforeAnythingStarts) {
     ASSERT_TRUE(server.wait_exit(15000, &code));
     EXPECT_EQ(code, 2);
     EXPECT_NE(server.stderr_text().find("bad value"), std::string::npos);
+}
+
+// The probes that measure what a WebSocket connection costs: that they listen, push to the clients
+// that webhmi-ws-load opens, and stop. (What they cost is bench-ws.sh, by hand.)
+namespace {
+
+void a_probe_pushes_to_its_clients(const char* path, const std::string& name) {
+    ChildProcess probe;
+    ASSERT_TRUE(probe.start(command_for(WEBHMI_EMULATOR, path, {"--port", "0"}))) << name;
+    std::string line;
+    ASSERT_TRUE(probe.wait_for_stdout("listening on", 30000, &line)) << name << probe.stderr_text();
+    EXPECT_NE(line.find("webhmi-bench " + name), std::string::npos) << line;
+    const std::string port = line.substr(line.rfind(':') + 1);
+
+    EXPECT_EQ(http_exchange(static_cast<std::uint16_t>(std::stoi(port)), "GET", "/ping").body,
+              "pong")
+        << name;
+
+    ChildProcess load;
+    ASSERT_TRUE(load.start(command_for(
+        WEBHMI_EMULATOR, WEBHMI_WS_LOAD_PATH,
+        {"--url", "ws://127.0.0.1:" + port + "/ws", "--clients", "3", "--seconds", "3"})));
+    int load_code = -99;
+    ASSERT_TRUE(load.wait_exit(30000, &load_code)) << name;
+    const std::string out = load.stdout_text();
+    EXPECT_EQ(load_code, 0) << name << ": " << out << load.stderr_text();
+    EXPECT_NE(out.find("\"connected\":3"), std::string::npos) << name << ": " << out;
+    // Three clients, ten messages a second each, for about three seconds.
+    const std::size_t at = out.find("\"messages\":");
+    ASSERT_NE(at, std::string::npos) << out;
+    EXPECT_GT(std::stoull(out.substr(at + 11)), 30U) << name << ": " << out;
+
+    ASSERT_TRUE(probe.send_signal(SIGTERM));
+    int code = -99;
+    ASSERT_TRUE(probe.wait_exit(15000, &code)) << name;
+    EXPECT_EQ(code, 0) << name;
+}
+
+}  // namespace
+
+TEST(ServerBenchProbes, TheHttplibProbePushesToItsClientsAndStops) {
+    a_probe_pushes_to_its_clients(WEBHMI_BENCH_WS_HTTPLIB_PATH, "ws-httplib");
+}
+
+#ifdef WEBHMI_TEST_MONGOOSE
+TEST(ServerBenchProbes, TheMongooseProbePushesToItsClientsAndStops) {
+    a_probe_pushes_to_its_clients(WEBHMI_BENCH_WS_MONGOOSE_PATH, "ws-mongoose");
+}
+#endif
+
+TEST(ServerBenchProbes, ABadOptionIsRefusedBeforeAnythingStarts) {
+    ChildProcess probe;
+    ASSERT_TRUE(probe.start(
+        command_for(WEBHMI_EMULATOR, WEBHMI_BENCH_WS_HTTPLIB_PATH, {"--threads", "many"})));
+    int code = -99;
+    ASSERT_TRUE(probe.wait_exit(15000, &code));
+    EXPECT_EQ(code, 2);
 }

@@ -35,32 +35,51 @@ bool number(const char* text, std::uint32_t* out) {
     return true;
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+struct Options {
     std::uint32_t port           = 0;
     std::uint32_t threads        = 2;
     std::uint32_t max_websockets = 16;
     bool heartbeat               = false;
+};
+
+// False, with the reason on stderr, if the command line is not one.
+bool parse_arguments(int argc, char** argv, Options* options) {
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
+        std::uint32_t* target    = nullptr;
         if (option == "--heartbeat") {
-            heartbeat = true;
-        } else if (i + 1 < argc &&
-                   (option == "--port" || option == "--threads" || option == "--max-websockets")) {
-            std::uint32_t value = 0;
-            if (!number(argv[++i], &value)) {
-                std::fprintf(stderr, "webhmi-bench ws-httplib: bad value '%s' for %s\n", argv[i],
-                             option.c_str());
-                return 2;
-            }
-            (option == "--port" ? port : option == "--threads" ? threads : max_websockets) = value;
-        } else {
+            options->heartbeat = true;
+            continue;
+        }
+        if (option == "--port") {
+            target = &options->port;
+        } else if (option == "--threads") {
+            target = &options->threads;
+        } else if (option == "--max-websockets") {
+            target = &options->max_websockets;
+        }
+        const char* value = target != nullptr && i + 1 < argc ? argv[i + 1] : nullptr;
+        if (value == nullptr || !number(value, target)) {
             std::fprintf(stderr, "webhmi-bench ws-httplib: bad or incomplete option '%s'\n",
                          option.c_str());
-            return 2;
+            return false;
         }
+        ++i;  // the value was taken
     }
+    return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    Options options;
+    if (!parse_arguments(argc, argv, &options)) {
+        return 2;
+    }
+    const std::uint32_t port           = options.port;
+    const std::uint32_t threads        = options.threads;
+    const std::uint32_t max_websockets = options.max_websockets;
+    const bool heartbeat               = options.heartbeat;
 
     sigset_t stop_signals;
     sigemptyset(&stop_signals);

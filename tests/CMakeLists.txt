@@ -93,21 +93,23 @@ if(WEBHMI_BUILD_SERVER)
     target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon
         webhmi_bench_app httplib::httplib)
     add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim webhmi-bench-httplib webhmi-bench-baseline
-        webhmi-ws-load)
+        webhmi-bench-ws-httplib webhmi-ws-load)
     # The contract every adapter has to meet is run against the Mongoose one too when it is built.
     if(WEBHMI_WITH_MONGOOSE)
         target_sources(webhmi_unit_tests PRIVATE unit/test_mongoose_server.cpp)
         target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_mongoose)
         target_compile_definitions(webhmi_unit_tests PRIVATE WEBHMI_TEST_MONGOOSE=1)
-        add_dependencies(webhmi_unit_tests webhmi-bench-mongoose)
+        add_dependencies(webhmi_unit_tests webhmi-bench-mongoose webhmi-bench-ws-mongoose)
         target_compile_definitions(webhmi_unit_tests PRIVATE
-            WEBHMI_BENCH_MONGOOSE_PATH="$<TARGET_FILE:webhmi-bench-mongoose>")
+            WEBHMI_BENCH_MONGOOSE_PATH="$<TARGET_FILE:webhmi-bench-mongoose>"
+            WEBHMI_BENCH_WS_MONGOOSE_PATH="$<TARGET_FILE:webhmi-bench-ws-mongoose>")
     endif()
     target_compile_definitions(webhmi_unit_tests PRIVATE
         WEBHMI_DAEMON_PATH="$<TARGET_FILE:webhmid>"
         WEBHMI_RT_SIM_PATH="$<TARGET_FILE:webhmi-rt-sim>"
         WEBHMI_BENCH_HTTPLIB_PATH="$<TARGET_FILE:webhmi-bench-httplib>"
         WEBHMI_BENCH_BASELINE_PATH="$<TARGET_FILE:webhmi-bench-baseline>"
+        WEBHMI_BENCH_WS_HTTPLIB_PATH="$<TARGET_FILE:webhmi-bench-ws-httplib>"
         WEBHMI_WS_LOAD_PATH="$<TARGET_FILE:webhmi-ws-load>")
 endif()
 webhmi_configure(webhmi_unit_tests 17)

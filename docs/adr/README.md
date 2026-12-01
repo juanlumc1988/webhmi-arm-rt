@@ -14,3 +14,4 @@ roadmap's "Decisions and ADRs" section of the milestone PR lists it.
 | [0002](0002-rt-web-transport.md) | RT <-> web transport: shared-memory rings | accepted |
 | [0003](0003-front-end-framework-and-size-budget.md) | Front end: Preact, Vite and TypeScript, within 50 KB | accepted |
 | [0004](0004-front-end-delivery.md) | Front end delivery: files on the file system, read once at start | accepted |
+| [0005](0005-http-server-library.md) | HTTP server library: cpp-httplib, with a thread per WebSocket connection to plan for | accepted |

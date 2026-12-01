@@ -1,0 +1,9 @@
+---
+# The probes that measure what a WebSocket connection costs on each library, written on the
+# libraries' own API. The static analyser follows the call into cpp-httplib's Server::WebSocket()
+# and reports a leak there, in a push_back of a unique_ptr into a vector that it loses track of: not
+# one (see tests/capability/.clang-tidy, which has the same reason), and in a header that is not
+# ours, where it cannot be suppressed from the call. This check, and no other, is off here.
+InheritParentConfig: true
+Checks: >
+  -clang-analyzer-cplusplus.NewDeleteLeaks

@@ -192,7 +192,7 @@ if(WEBHMI_BUILD_SERVER)
     webhmi_configure(webhmi-ws-load 17)
 
     # What a WebSocket connection costs, on the library's own API (the interface has none until E4).
-    add_executable(webhmi-bench-ws-httplib tools/server_bench/ws_httplib.cpp)
+    add_executable(webhmi-bench-ws-httplib tools/server_bench/probes/ws_httplib.cpp)
     target_link_libraries(webhmi-bench-ws-httplib PRIVATE httplib::httplib Threads::Threads)
     webhmi_configure(webhmi-bench-ws-httplib 17)
 
@@ -217,7 +217,7 @@ if(WEBHMI_BUILD_SERVER)
         target_link_libraries(webhmi_http_mongoose PUBLIC webhmi::http PRIVATE webhmi_mongoose)
         webhmi_configure(webhmi_http_mongoose 17)
 
-        add_executable(webhmi-bench-ws-mongoose tools/server_bench/ws_mongoose.cpp)
+        add_executable(webhmi-bench-ws-mongoose tools/server_bench/probes/ws_mongoose.cpp)
         target_link_libraries(webhmi-bench-ws-mongoose PRIVATE webhmi_mongoose Threads::Threads)
         webhmi_configure(webhmi-bench-ws-mongoose 17)
 
