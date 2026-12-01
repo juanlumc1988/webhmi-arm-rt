@@ -24,6 +24,8 @@
 #   GoogleTest      BSD-3-Clause
 #   cpp-httplib     MIT
 #   nlohmann/json   MIT
+#   Mongoose        GPL-2.0-only or commercial: NOT compatible. Only with WEBHMI_WITH_MONGOOSE=ON,
+#                   for the comparison of the server spike, never in a build that is distributed.
 
 include(FetchContent)
 
@@ -103,6 +105,13 @@ webhmi_declare(httplib
     https://github.com/yhirose/cpp-httplib.git
     v0.69.0 22a57ffeba9f319d529ae8a1380773eaee591678)
 
+# The server library of the comparison of E5.3, fetched only with -DWEBHMI_WITH_MONGOOSE=ON.
+# GPL-2.0-only or commercial (see mongoose.h): incompatible with Apache-2.0 in one binary, so it is
+# opt-in, fetched here and never vendored. A tag that is annotated: the commit is the one it points to.
+webhmi_declare(mongoose
+    https://github.com/cesanta/mongoose.git
+    7.24 91b87a6bd8568f101680d4fc0db3d8773f74eb6c)
+
 # JSON for the API and, later, the configuration files (D4: JSON, one format).
 # A tag that is annotated: the commit below is the one it points to (`git
 # ls-remote` lists it on the `^{}` line, not on the tag's own line).
@@ -138,6 +147,18 @@ if(WEBHMI_BUILD_SERVER)
     FetchContent_MakeAvailable(httplib)
     webhmi_verify(httplib)
     webhmi_as_system(httplib)
+endif()
+
+# ---- Mongoose (opt-in) ------------------------------------------------------
+
+if(WEBHMI_BUILD_SERVER AND WEBHMI_WITH_MONGOOSE)
+    message(WARNING "webhmi: WEBHMI_WITH_MONGOOSE is on. Mongoose is GPL-2.0-only or commercial: "
+                    "a binary that links it cannot be distributed under Apache-2.0. This build is "
+                    "for measuring, not for shipping.")
+    # The repository has no CMakeLists.txt: this only fetches it, the target is made in the
+    # project's own CMakeLists.txt.
+    FetchContent_MakeAvailable(mongoose)
+    webhmi_verify(mongoose)
 endif()
 
 # ---- nlohmann/json ----------------------------------------------------------

@@ -52,8 +52,11 @@ fi
 # clang-tidy and cppcheck both want the compilation database. Clang is used
 # for it because clang-tidy understands its flags best.
 echo "== configure ($build_dir)"
+# The Mongoose adapter of the server spike (opt-in, GPL or commercial) is checked as the rest is,
+# which needs its header: it is fetched here, as for the build, and never shipped.
 CC=clang CXX=clang++ cmake -S . -B "$build_dir" -G Ninja \
     -DCMAKE_BUILD_TYPE=Debug \
+    -DWEBHMI_WITH_MONGOOSE=ON \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
 
 echo "== clang-tidy ($("$clang_tidy" --version | sed -n 's/.*version //p' | head -n1))"

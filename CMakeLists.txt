@@ -8,6 +8,11 @@ project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
 option(WEBHMI_BUILD_TESTS  "Build the unit tests" ON)
 option(WEBHMI_BUILD_SERVER "Build the HTTP server and the daemon" ON)
 option(WEBHMI_WERROR      "Treat warnings as errors" OFF)
+# The Mongoose adapter of the server spike (E5.3, docs/adr/0005). Off by default and never part of
+# the product's build: Mongoose is GPL-2.0-only or commercial, which is not compatible with
+# distributing this project's binaries under Apache-2.0 (D1). Fetched at configure time, pinned by
+# tag and commit, never vendored.
+option(WEBHMI_WITH_MONGOOSE "Build the Mongoose adapter, to compare it (GPLv2 or commercial)" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
@@ -115,6 +120,19 @@ add_executable(webhmi-rt-sim tools/rt_sim/main.cpp)
 target_link_libraries(webhmi-rt-sim PRIVATE webhmi::rt_sim)
 webhmi_configure(webhmi-rt-sim 17)
 
+# The evaluator of the RT validation (E7.1): reads cyclictest's JSON and decides whether the deadline
+# was kept with the web side up. A library, so that it is tested, and the command the scripts of
+# tests/rt call.
+add_library(webhmi_rt_eval STATIC tools/rt_eval/rt_eval.cpp)
+add_library(webhmi::rt_eval ALIAS webhmi_rt_eval)
+target_include_directories(webhmi_rt_eval PUBLIC tools)
+target_link_libraries(webhmi_rt_eval PRIVATE nlohmann_json::nlohmann_json)
+webhmi_configure(webhmi_rt_eval 17)
+
+add_executable(webhmi-rt-eval tools/rt_eval/main.cpp)
+target_link_libraries(webhmi-rt-eval PRIVATE webhmi::rt_eval)
+webhmi_configure(webhmi-rt-eval 17)
+
 # What the two transports considered for the RT<->web link cost the RT side
 # (docs/adr/0002). A tool, run by hand; the tests only smoke-test it.
 add_executable(webhmi-bench-transport tools/bench_transport/bench_transport.cpp)
@@ -155,6 +173,60 @@ if(WEBHMI_BUILD_SERVER)
     add_executable(webhmid src/daemon/main.cpp)
     target_link_libraries(webhmid PRIVATE webhmi::daemon webhmi::core Threads::Threads)
     webhmi_configure(webhmid 17)
+
+    # The server spike (E5, docs/adr/0005): the same minimal application behind each adapter,
+    # one executable per adapter made from one source, and one with no adapter as the baseline
+    # to subtract. Run by hand through scripts/bench-server.sh; the tests only smoke-test it.
+    add_library(webhmi_bench_app STATIC tools/server_bench/bench_app.cpp)
+    target_include_directories(webhmi_bench_app PUBLIC tools/server_bench)
+    target_link_libraries(webhmi_bench_app PUBLIC webhmi::http)
+    webhmi_configure(webhmi_bench_app 17)
+
+    add_executable(webhmi-bench-baseline tools/server_bench/main.cpp)
+    target_link_libraries(webhmi-bench-baseline PRIVATE webhmi_bench_app Threads::Threads)
+    webhmi_configure(webhmi-bench-baseline 17)
+
+    # The WebSocket load generator of the RT validation (E7.2): clients that open a URL and read.
+    add_executable(webhmi-ws-load tools/ws_load/main.cpp)
+    target_link_libraries(webhmi-ws-load PRIVATE httplib::httplib Threads::Threads)
+    webhmi_configure(webhmi-ws-load 17)
+
+    # What a WebSocket connection costs, on the library's own API (the interface has none until E4).
+    add_executable(webhmi-bench-ws-httplib tools/server_bench/probes/ws_httplib.cpp)
+    target_link_libraries(webhmi-bench-ws-httplib PRIVATE httplib::httplib Threads::Threads)
+    webhmi_configure(webhmi-bench-ws-httplib 17)
+
+    add_executable(webhmi-bench-httplib tools/server_bench/main.cpp)
+    target_compile_definitions(webhmi-bench-httplib PRIVATE WEBHMI_BENCH_HTTPLIB)
+    target_link_libraries(webhmi-bench-httplib
+        PRIVATE webhmi_bench_app webhmi::http_httplib Threads::Threads)
+    webhmi_configure(webhmi-bench-httplib 17)
+
+    if(WEBHMI_WITH_MONGOOSE)
+        # Mongoose is one C file. It is built as the project's own targets are not: without our
+        # warnings (they are not ours to fix), and with the definitions its structures depend on
+        # shared with whoever includes the header, so that both sides see the same layout.
+        enable_language(C)
+        add_library(webhmi_mongoose STATIC "${mongoose_SOURCE_DIR}/mongoose.c")
+        target_include_directories(webhmi_mongoose SYSTEM PUBLIC "${mongoose_SOURCE_DIR}")
+        target_compile_definitions(webhmi_mongoose PUBLIC MG_ENABLE_LOG=0)
+        target_link_libraries(webhmi_mongoose PUBLIC Threads::Threads)
+
+        add_library(webhmi_http_mongoose STATIC src/http/mongoose_server.cpp)
+        add_library(webhmi::http_mongoose ALIAS webhmi_http_mongoose)
+        target_link_libraries(webhmi_http_mongoose PUBLIC webhmi::http PRIVATE webhmi_mongoose)
+        webhmi_configure(webhmi_http_mongoose 17)
+
+        add_executable(webhmi-bench-ws-mongoose tools/server_bench/probes/ws_mongoose.cpp)
+        target_link_libraries(webhmi-bench-ws-mongoose PRIVATE webhmi_mongoose Threads::Threads)
+        webhmi_configure(webhmi-bench-ws-mongoose 17)
+
+        add_executable(webhmi-bench-mongoose tools/server_bench/main.cpp)
+        target_compile_definitions(webhmi-bench-mongoose PRIVATE WEBHMI_BENCH_MONGOOSE)
+        target_link_libraries(webhmi-bench-mongoose
+            PRIVATE webhmi_bench_app webhmi::http_mongoose Threads::Threads)
+        webhmi_configure(webhmi-bench-mongoose 17)
+    endif()
 endif()
 
 if(WEBHMI_BUILD_TESTS)

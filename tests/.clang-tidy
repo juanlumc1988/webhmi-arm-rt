@@ -3,12 +3,30 @@
 # to if/else, so a table-driven test with a loop and a dozen checks scores far
 # above the threshold that suits production code. Source code under src/ keeps
 # the root threshold.
+#
+# Disabled for tests only:
+#
+# * misc-no-recursion: checking a response against a schema, or walking the
+#   OpenAPI document, recurses over the nesting of that JSON, whose depth is what
+#   the test data has (a handful of levels), not input from outside. Production
+#   code keeps the check.
+#
+# * clang-analyzer-*, the path-sensitive analyser, and every other check of the
+#   root configuration stays on for the tests. It is where the time of the lint
+#   goes: over a file that includes GoogleTest it takes about 75 of the 90 seconds
+#   of clang-tidy (a TEST() and each EXPECT_* expand to a lot of code that it
+#   explores path by path), 85% of the cost of the tests, which are four fifths of
+#   the files. With it, the lint job took 18.5 minutes of the 20 it is allowed on a
+#   runner of two CPUs and was cancelled at the limit as it finished; without it
+#   the whole lint takes about a third of the time (3.4 minutes against 9 for
+#   clang-tidy alone, on four CPUs).
+#   What it would find in a test is found where it matters more: a test runs under
+#   AddressSanitizer, UndefinedBehaviorSanitizer and ThreadSanitizer in CI, and the
+#   code that ships (src/, include/, tools/) keeps the analyser. It also reported a
+#   false positive in the tests of cpp-httplib's WebSocket (a leak inside the
+#   library's Server::WebSocket(), which is not one), which this makes moot for them.
 InheritParentConfig: true
-# Disabled for tests only: checking a response against a schema, or walking the
-# OpenAPI document, recurses over the nesting of that JSON, whose depth is what
-# the test data has (a handful of levels), not input from outside. Production
-# code keeps the check.
-Checks: '-misc-no-recursion'
+Checks: '-misc-no-recursion,-clang-analyzer-*'
 CheckOptions:
   - key:   readability-function-cognitive-complexity.Threshold
     value: '100'

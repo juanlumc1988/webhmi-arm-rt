@@ -48,7 +48,7 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 
 | ID | Decision | Blocks | Proposal |
 |---|---|---|---|
-| D1 | Project licence | E5.3 | **Apache-2.0**, like `bitwise-bus`, `rewind-mcu`, `bridgefex` and `mirrortest` (already applied in this repo). Consequence: **Mongoose (GPLv2/commercial; check the current licence, as §5 asks) is not compatible** with distributing the binary under Apache-2.0 (GPLv2-only is incompatible with Apache-2.0; GPLv3 is compatible). It could only come in as an opt-in adapter, fetched at build time (never vendored), or under a commercial licence. |
+| D1 | Project licence | E5.3 | **Apache-2.0**, like `bitwise-bus`, `rewind-mcu`, `bridgefex` and `mirrortest` (already applied in this repo). Consequence: **Mongoose (GPLv2/commercial; check the current licence, as §5 asks) is not compatible** with distributing the binary under Apache-2.0 (GPLv2-only is incompatible with Apache-2.0; GPLv3 is compatible). It could only come in as an opt-in adapter, fetched at build time (never vendored), or under a commercial licence. **Checked in E5.3: Mongoose 7.24 is GPL-2.0-only or commercial, as feared; it is an opt-in adapter that is built and tested in CI and is not in the product ([ADR-0005](adr/0005-http-server-library.md)).** |
 | D2 | C++ standard | E0.1 | **C++17** for the application, and `bridge/` (contract + SPSC + seqlock) written in **C++11**, so it builds with the oldest toolchain the BSP may ship or can be shared with an RT side written to another standard. Check the BSP's GCC version before fixing this. Reference: `rewind-mcu` pins C++98 for what goes to the MCU; `bitwise-bus` uses C++17 and tests its installed package with a C++11 consumer. |
 | D3 | Test framework | E0.1 | **GoogleTest/gmock** (§10 of the document; gmock makes `IHttpServer` fakes easier), fetched with `FetchContent` pinned by tag + verified commit, as in `mirrortest/cmake/MtDependencies.cmake`. Alternative: vendored doctest (`rewind-mcu`, `bitwise-bus`), no network needed in CI. |
 | D4 | Configuration format | (closed) | **Decided: JSON**, the most widely known and used format for web configuration, familiar to the intended audience as well as to the author. One format only: no TOML, no YAML (dropped from the list in §6 of the original document). Parsed with `nlohmann/json` (MIT, header-only, C++11), pinned by tag + verified commit. Standard JSON only, so no comments: the keys are documented in the docs, optionally with a JSON Schema as an editor aid, and an unknown key is an error. The API is JSON as well. |
@@ -113,8 +113,8 @@ Each milestone has a verifiable "done when".
 | **M1** | Bridge proven | SPSC and snapshot pass concurrent stress under TSan with no reports; the RT simulator writes and a separate process reads over shm, with correct drop counters and a bounded, measured cost of `push` on the RT side; the command channel saturates by rejecting, never blocking. | done (#3) |
 | **M2** | Hello HMI | A browser shows `/api/v1/status` with data from the RT simulator, and the response validates against OpenAPI; on host and under QEMU. | done (#4-#7) |
 | **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. | done (#9) |
-| **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. | next |
-| **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | |
+| **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. | done (#10) |
+| **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | next |
 | **M6** | Secure | Auth, limits, hardening and (if D8 requires it) TLS; fuzzing of the request and configuration parsers with no open findings. | |
 | **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** | |
 
@@ -247,8 +247,8 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E5.1 | **Early check (before E4)**: does the chosen adapter support WebSocket in its current version? If not, that is a plan-blocking finding. Capability table. |
 | E5.2 | Reusable measurement harness: the same minimal application behind `IHttpServer`, measuring RAM (RSS), binary size and request latency under `wrk`/`hey`. |
 | E5.3 | Mongoose adapter, **opt-in and off by default**, fetched at build time and not vendored (D1). |
-| E5.4 | (Optional) Boost.Beast adapter. |
-| E5.5 | Report + decision ADR; indicative RT-impact numbers come from the E7.3 dry run, the final ones from E7.4. |
+| E5.4 | (Optional) Boost.Beast adapter. Not done: the decision does not depend on it ([ADR-0005](adr/0005-http-server-library.md)). |
+| E5.5 | Report + decision ADR; indicative RT-impact numbers come from the E7.3 dry run, the final ones from E7.4. Done in [ADR-0005](adr/0005-http-server-library.md): cpp-httplib stays; the RT-impact figure of the dry run is none, the host's jitter being larger than any effect ([`host-dry-run.md`](benchmarks/host-dry-run.md)). |
 
 ### E6. Security (M6)
 

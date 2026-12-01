@@ -50,6 +50,16 @@ a board.
   settings that keep the web side off the real-time CPUs. See [`deploy/`](deploy/README.md).
 - **`webhmi-bench-transport`** (`tools/bench_transport/`): the measurement behind
   ADR-0002.
+- **The server comparison** (`tools/server_bench/`, `scripts/bench-server.sh`, `scripts/bench-ws.sh`):
+  the same minimal application behind each `IHttpServer` adapter, and what a WebSocket connection
+  costs on each library; the figures and the decision are in
+  [ADR-0005](docs/adr/0005-http-server-library.md). The Mongoose adapter is opt-in
+  (`-DWEBHMI_WITH_MONGOOSE=ON`, GPL-2.0-only or commercial) and is never part of the product.
+- **The RT validation harness** (`tests/rt/`, `tools/rt_eval/`, `tools/ws_load/`): the scripts that
+  measure the latency of a real-time thread with the web side not there and with it loaded
+  (`cyclictest`, `wrk`, WebSocket clients, `stress-ng`), and the evaluator that decides whether the
+  deadline was kept. Its dry run on a host, which validates nothing about the product, is in
+  [`docs/benchmarks/`](docs/benchmarks/host-dry-run.md); the real run is E7.4, on the hardware.
 
 ## Trying it
 

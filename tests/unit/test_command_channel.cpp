@@ -178,7 +178,6 @@ TEST(CommandSender, RefusesAnInvalidCommandWithoutQueueingItAndSaysWhoseFaultItW
     // A type nobody defined, as a damaged or hostile caller could pass. Casting an
     // out-of-range value to an enum class with a fixed underlying type is
     // well-defined, and what is under test is what the sender does with it.
-    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     EXPECT_EQ(sender.send(static_cast<CommandType>(77), 0), SendResult::kInvalid);
     EXPECT_EQ(sender.counters().rejected_invalid, 2U);
     EXPECT_EQ(sender.counters().queued, 0U);
