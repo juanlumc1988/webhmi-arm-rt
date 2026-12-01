@@ -4,21 +4,25 @@
 
 name: CI
 
-# Pull requests to any base branch (epic PRs target milestone branches), and
-# pushes to main and to milestone branches, where single-epic milestones are
-# committed to directly (docs/roadmap.md, "Milestone branches and PRs").
+# A pull request, which is where a branch is tested (the work of a milestone goes on one
+# branch, to one pull request to main); a push to main, which tests what was merged; and
+# a run started by hand, to try a branch that has no pull request yet.
 on:
   push:
-    branches: [main, 'milestone/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# One run per branch at a time: a newer commit cancels the run of the one before it. (GitHub
+# runs only so many jobs at once, 20 on the Free plan, and a run is 13 jobs, so a run that
+# is already out of date should not be queued behind the one that replaces it.) A run started
+# by hand has a group of its own and is not cancelled by a push.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   host:
@@ -50,6 +54,16 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      # The option that leaves the HTTP server out (for working on the real-time side) is
+      # part of what the build promises, so it is built and tested too, once.
+      - name: Without the server
+        if: matrix.compiler == 'gcc' && matrix.build_type == 'Debug'
+        run: |
+          cmake -S . -B build-no-server -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+                -DWEBHMI_WERROR=ON -DWEBHMI_BUILD_SERVER=OFF
+          cmake --build build-no-server -j
+          ctest --test-dir build-no-server --output-on-failure
 
   # clang-format, clang-tidy and cppcheck, through the same script a developer
   # runs. The tool versions are those of the pinned runner (Ubuntu 24.04:

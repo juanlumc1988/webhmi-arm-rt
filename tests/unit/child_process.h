@@ -94,8 +94,6 @@ public:
         return true;
     }
 
-    pid_t pid() const { return pid_; }
-
     // Waits until what the child has written to stdout holds `needle` (the whole
     // line it is in is returned), or `timeout_ms` passes, or it closes stdout.
     bool wait_for_stdout(const std::string& needle, int timeout_ms, std::string* line) {

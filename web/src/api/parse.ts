@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+// real-time workloads.
+
 import { ApiError } from './types';
 import type { HealthResponse, RtState, RtStatus, StatusResponse, Telemetry, VersionResponse } from './types';
 

@@ -19,10 +19,10 @@ else()
     set(WEBHMI_EXPECTED_ARCH unknown)
 endif()
 
+# The tests of what does not need the HTTP server library, built whatever WEBHMI_BUILD_SERVER
+# says: the bridge, the simulator, the configuration, and our own HTTP vocabulary, router and
+# front-end table, none of which includes the library.
 add_executable(webhmi_unit_tests
-    unit/test_api_contract.cpp
-    unit/test_api_end_to_end.cpp
-    unit/test_api_routes.cpp
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
     unit/test_config.cpp
@@ -30,28 +30,21 @@ add_executable(webhmi_unit_tests
     unit/test_config_profiles.cpp
     unit/test_config_schema.cpp
     unit/test_config_strict_json.cpp
-    unit/test_daemon.cpp
-    unit/test_daemon_options.cpp
-    unit/test_daemon_process.cpp
     unit/test_http_fake_server.cpp
-    unit/test_httplib_server.cpp
     unit/test_http_router.cpp
     unit/test_http_types.cpp
     unit/test_latency_stats.cpp
-    unit/test_middleware.cpp
     unit/test_openapi_validator.cpp
     unit/test_platform.cpp
     unit/test_rt_sim.cpp
     unit/test_seqlock.cpp
-    unit/test_shm_bridge_reader.cpp
     unit/test_shm_region.cpp
     unit/test_spsc_ring.cpp
-    unit/test_static_end_to_end.cpp
     unit/test_static_loader.cpp
     unit/test_static_site.cpp
     unit/test_triple_buffer.cpp
     unit/test_version.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::http_httplib webhmi::api webhmi::daemon webhmi::config webhmi::rt_sim
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::config webhmi::rt_sim
     nlohmann_json::nlohmann_json GTest::gtest_main)
 # src/config: the strict reader and the merge are tested on their own, through
 # the private header they have.
@@ -66,15 +59,30 @@ target_compile_definitions(webhmi_unit_tests PRIVATE
     WEBHMI_EXPECTED_VERSION="${PROJECT_VERSION}"
     WEBHMI_EXPECTED_ARCH="${WEBHMI_EXPECTED_ARCH}"
     WEBHMI_EXPECTED_POINTER_BYTES=${CMAKE_SIZEOF_VOID_P})
-# The daemon and the simulator as programs, for the tests that start them as a
-# user would. Through the emulator in a cross build, joined with '|' so that it
-# can be one string in the source.
-add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim)
-string(REPLACE ";" "|" WEBHMI_EMULATOR_JOINED "${CMAKE_CROSSCOMPILING_EMULATOR}")
-target_compile_definitions(webhmi_unit_tests PRIVATE
-    WEBHMI_DAEMON_PATH="$<TARGET_FILE:webhmid>"
-    WEBHMI_RT_SIM_PATH="$<TARGET_FILE:webhmi-rt-sim>"
-    WEBHMI_EMULATOR="${WEBHMI_EMULATOR_JOINED}")
+
+# The tests of the server: the API, the library's adapter, the middleware, the daemon. The
+# daemon and the simulator are also started as programs, as a user would start them, through
+# the emulator in a cross build (joined with '|' so that it can be one string in the source).
+if(WEBHMI_BUILD_SERVER)
+    target_sources(webhmi_unit_tests PRIVATE
+        unit/test_api_contract.cpp
+        unit/test_api_end_to_end.cpp
+        unit/test_api_routes.cpp
+        unit/test_daemon.cpp
+        unit/test_daemon_options.cpp
+        unit/test_daemon_process.cpp
+        unit/test_httplib_server.cpp
+        unit/test_middleware.cpp
+        unit/test_shm_bridge_reader.cpp
+        unit/test_static_end_to_end.cpp)
+    target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon)
+    add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim)
+    string(REPLACE ";" "|" WEBHMI_EMULATOR_JOINED "${CMAKE_CROSSCOMPILING_EMULATOR}")
+    target_compile_definitions(webhmi_unit_tests PRIVATE
+        WEBHMI_DAEMON_PATH="$<TARGET_FILE:webhmid>"
+        WEBHMI_RT_SIM_PATH="$<TARGET_FILE:webhmi-rt-sim>"
+        WEBHMI_EMULATOR="${WEBHMI_EMULATOR_JOINED}")
+endif()
 webhmi_configure(webhmi_unit_tests 17)
 add_test(NAME webhmi_unit_tests COMMAND webhmi_unit_tests)
 

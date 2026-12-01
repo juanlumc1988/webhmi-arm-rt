@@ -22,9 +22,9 @@ The measurements of the current build (`npm run package`, Vite 7, Preact 10):
 
 | | bytes |
 |---|---|
-| the files (HTML, JavaScript, CSS) | 25,858 |
-| their `.gz` (level 9) | 10,187 |
-| held in the daemon's memory, both forms | 36,045 |
+| the files (HTML, JavaScript, CSS) | 26,050 |
+| their `.gz` (level 9) | 10,304 |
+| held in the daemon's memory, both forms | 36,354 |
 | the initial load a browser receives (gzip) | about 10 KB, of the 50 KB budget |
 
 ## Decision

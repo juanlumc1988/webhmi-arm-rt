@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+// real-time workloads.
+
 // Test support: the API contract (docs/api/openapi.json) as validators, so that the
 // mock, and later the front end, are held to the one document the daemon is held to.
 

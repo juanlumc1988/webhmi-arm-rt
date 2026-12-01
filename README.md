@@ -75,6 +75,10 @@ $ cmake --build build -j
 $ ctest --test-dir build --output-on-failure
 ```
 
+`-DWEBHMI_BUILD_SERVER=OFF` leaves out the HTTP server and the daemon, and with them
+cpp-httplib, and builds the bridge, the simulator, the configuration and their tests: for working
+on the real-time side. (The front end needs Node only if you build it.)
+
 ### Cross-compiling for ARM
 
 On a Debian/Ubuntu host, with `g++-arm-linux-gnueabihf` (32-bit, the primary

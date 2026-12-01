@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+// real-time workloads.
+
 // Test support: a fetch that answers as the daemon does, and can be told not to.
 
 import { vi } from 'vitest';
