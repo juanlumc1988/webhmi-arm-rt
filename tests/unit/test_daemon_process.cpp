@@ -30,20 +30,10 @@
 #include <gtest/gtest.h>
 
 #include "child_process.h"
+#include "sanitized.h"  // IWYU pragma: keep
 #include "tcp_client.h"
 #include "temp_tree.h"
 #include "webhmi/core/version.h"
-
-// Under a sanitizer the runtime keeps its own threads and an enormous shadow mapping, which
-// a limit on memory would count: what the tests below say of threads and of memory is for the
-// build without one.
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-#define WEBHMI_SANITIZED 1
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-#define WEBHMI_SANITIZED 1
-#endif
-#endif
 
 using nlohmann::json;
 using webhmi::testing_support::ChildProcess;
@@ -601,7 +591,13 @@ TEST(DaemonProcessResources, ACpuThatIsNotThereIsExit1AndItNeverListens) {
         << "asked to leave the real-time side its CPUs and unable to, it does not run as if it had";
 }
 
-TEST(DaemonProcessResources, AMemoryLimitAtTheFloorStillRunsTheDaemonAndServes) {
+// The floor of the memory limit is made of the stacks of the threads, 8 MiB each, and the daemon
+// sets that size itself. It did not, once: the stacks were whatever `ulimit -s` the process had
+// (glibc reads it when the process starts), and on a machine whose limit was 16 MiB the minimal
+// profile at its floor aborted creating its threads, which is what CI found. So the same daemon
+// is started with the limit it was given and with a stack limit of 64 MiB, and at the floor it
+// must run in both.
+TEST(DaemonProcessResources, AMemoryLimitAtTheFloorStillRunsTheDaemonWhateverTheStackLimit) {
 #if defined(WEBHMI_EMULATED) || defined(WEBHMI_SANITIZED)
     GTEST_SKIP() << "the emulator's and the sanitizer's own mappings count against the limit";
 #endif
@@ -612,20 +608,94 @@ TEST(DaemonProcessResources, AMemoryLimitAtTheFloorStillRunsTheDaemonAndServes) 
     TempTree::write(tree.outside(), "mem.json",
                     R"({"profile": "minimal", "resources": {"memory_limit_bytes": )" +
                         std::to_string(kFloor) + "}}");
-    ChildProcess daemon;
-    ASSERT_TRUE(daemon.start(
-        daemon_command({"--config", (tree.outside() / "mem.json").string(), "--port", "0",
-                        "--region", unique_region(), "--static-dir", tree.site().string()})));
-    const std::uint16_t port = port_of(&daemon);
-    ASSERT_NE(port, 0) << "the floor of the configuration is enough: " << daemon.stderr_text();
-    EXPECT_EQ(soft_limit_of(daemon.pid(), "Max data size"), kFloor);
-    EXPECT_EQ(http_exchange(port, "GET", "/").body, "<html>hmi</html>");
-    EXPECT_EQ(http_exchange(port, "GET", "/api/v1/status").status, 200);
-    for (int i = 0; i < 50; ++i) {
-        ASSERT_EQ(http_exchange(port, "GET", "/api/v1/health").status, 200) << i;
+
+    const char* const kPrlimit                     = "/usr/bin/prlimit";
+    std::vector<std::vector<std::string>> prefixes = {{}};  // as the test runs
+    if (::access(kPrlimit, X_OK) == 0) {
+        prefixes.push_back({kPrlimit, "--stack=67108864"});
     }
-    daemon.send_signal(SIGTERM);
+    for (const std::vector<std::string>& prefix : prefixes) {
+        const std::string how =
+            prefix.empty() ? "the stack limit it has" : "a stack limit of 64 MiB";
+        std::vector<std::string> command = prefix;
+        for (const std::string& word :
+             daemon_command({"--config", (tree.outside() / "mem.json").string(), "--port", "0",
+                             "--region", unique_region(), "--static-dir", tree.site().string()})) {
+            command.push_back(word);
+        }
+        ChildProcess daemon;
+        ASSERT_TRUE(daemon.start(command)) << how;
+        const std::uint16_t port = port_of(&daemon);
+        ASSERT_NE(port, 0) << how
+                           << ", at the floor of the configuration: " << daemon.stderr_text();
+        EXPECT_EQ(soft_limit_of(daemon.pid(), "Max data size"), kFloor) << how;
+        EXPECT_EQ(http_exchange(port, "GET", "/").body, "<html>hmi</html>") << how;
+        EXPECT_EQ(http_exchange(port, "GET", "/api/v1/status").status, 200) << how;
+        for (int i = 0; i < 50; ++i) {
+            ASSERT_EQ(http_exchange(port, "GET", "/api/v1/health").status, 200) << how << " " << i;
+        }
+        daemon.send_signal(SIGTERM);
+        int code = -99;
+        EXPECT_TRUE(daemon.wait_exit(kStopMs, &code)) << how;
+        EXPECT_EQ(code, 0) << how;
+    }
+}
+
+// A process that cannot give the daemon its threads (here: a limit on memory below what one stack
+// asks for, set from outside, as a service manager's MemoryMax= or a ulimit would) is told so and
+// stops with the status of "could not start", and does not abort.
+TEST(DaemonProcessResources, AProcessWithoutRoomForItsThreadsStopsWithAnErrorAndDoesNotAbort) {
+#if defined(WEBHMI_EMULATED) || defined(WEBHMI_SANITIZED)
+    GTEST_SKIP() << "the emulator's and the sanitizer's own mappings count against the limit";
+#endif
+    const char* const kPrlimit = "/usr/bin/prlimit";
+    if (::access(kPrlimit, X_OK) != 0) {
+        GTEST_SKIP() << "no prlimit to limit the daemon from outside";
+    }
+    std::vector<std::string> command = {kPrlimit,
+                                        "--data=12582912"};  // 12 MiB: one stack and a bit
+    for (const std::string& word :
+         daemon_command({"--profile", "dedicated", "--port", "0", "--region", unique_region()})) {
+        command.push_back(word);
+    }
+    ChildProcess daemon;
+    ASSERT_TRUE(daemon.start(command));
     int code = -99;
-    EXPECT_TRUE(daemon.wait_exit(kStopMs, &code));
-    EXPECT_EQ(code, 0);
+    ASSERT_TRUE(daemon.wait_exit(kStartMs, &code)) << "it did not stop";
+    const std::string err = daemon.stderr_text();
+    EXPECT_EQ(code, 1) << "exit 1 is 'could not start', and not a signal (" << code << "): " << err;
+    EXPECT_NE(err.find("cannot start"), std::string::npos) << err;
+    EXPECT_NE(err.find("cannot create"), std::string::npos) << err;
+    EXPECT_EQ(err.find("terminate called"), std::string::npos) << err;
+    EXPECT_EQ(daemon.stdout_text().find("listening"), std::string::npos);
+}
+
+// The same with room for the serving threads (four of 8 MiB, the dedicated profile) and none for
+// the one that listens, which is made after them.
+TEST(DaemonProcessResources, AProcessWithoutRoomForTheListeningThreadStopsWithAnErrorToo) {
+#if defined(WEBHMI_EMULATED) || defined(WEBHMI_SANITIZED)
+    GTEST_SKIP() << "the emulator's and the sanitizer's own mappings count against the limit";
+#endif
+    const char* const kPrlimit = "/usr/bin/prlimit";
+    if (::access(kPrlimit, X_OK) != 0) {
+        GTEST_SKIP() << "no prlimit to limit the daemon from outside";
+    }
+    // Four stacks of 8 MiB and what the process has besides (about 1 MiB), and not a fifth.
+    std::vector<std::string> command = {kPrlimit, "--data=37748736"};  // 36 MiB
+    for (const std::string& word :
+         daemon_command({"--profile", "dedicated", "--port", "0", "--region", unique_region()})) {
+        command.push_back(word);
+    }
+    ChildProcess daemon;
+    ASSERT_TRUE(daemon.start(command));
+    int code = -99;
+    ASSERT_TRUE(daemon.wait_exit(kStartMs, &code)) << "it did not stop";
+    const std::string err = daemon.stderr_text();
+    if (err.find("cannot create the 4 serving threads") != std::string::npos) {
+        GTEST_SKIP() << "this process has more than 4 MiB besides its stacks, and fails earlier: "
+                     << err;
+    }
+    EXPECT_EQ(code, 1) << err;
+    EXPECT_NE(err.find("cannot create the listening thread"), std::string::npos) << err;
+    EXPECT_EQ(err.find("terminate called"), std::string::npos) << err;
 }

@@ -30,11 +30,11 @@ using nlohmann::json;
 
 constexpr std::uint32_t kMaxBodyLimit = 16U * 1024U * 1024U;
 // What a memory limit has to leave room for. The limit is on the data of the process, which
-// counts the stack of every thread (8 MiB of address space each, by default) and not only the
-// heap: measured on the daemon, a limit of 24 MiB makes it abort creating its threads, and
-// 32 MiB runs it, with two serving threads. So the floor is the stacks of the serving
-// threads, the listening one and the main one, and room for the heap.
-constexpr std::uint64_t kThreadStackBytes      = std::uint64_t{8} * 1024 * 1024;
+// counts the stack of every thread (kThreadStackBytes of address space each, which the daemon
+// sets for its threads itself) and not only the heap: measured on the daemon with stacks of 8 MiB,
+// 24 MiB makes it fail to create its threads and 32 MiB runs it, with two serving threads. So the
+// floor is the stacks of the serving threads, the listening one and the main one (which is
+// counted although the stack of the main thread is not data, as room), and room for the heap.
 constexpr std::uint64_t kHeapAllowance         = std::uint64_t{8} * 1024 * 1024;
 constexpr std::uint64_t kThreadsBesidesServing = 2;  // the one that listens, and the main one
 constexpr std::uint64_t kMaxMemoryLimit        = std::uint64_t{64} * 1024 * 1024 * 1024;

@@ -4,13 +4,16 @@
 
 #include "webhmi/platform/linux_os_resources.h"
 
+#include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -137,6 +140,34 @@ Result LinuxOsResources::lock_memory(bool include_future) {
         return failed("mlockall", errno);
     }
     return Result::success();
+}
+
+Result LinuxOsResources::set_thread_stack(std::uint64_t bytes) {
+#ifdef __GLIBC__
+    if (bytes > std::numeric_limits<std::size_t>::max()) {
+        return Result::failure("set_thread_stack: " + std::to_string(bytes) +
+                               " bytes do not fit in an address of this machine");
+    }
+    pthread_attr_t attributes;
+    int error = ::pthread_attr_init(&attributes);
+    if (error != 0) {
+        return failed("pthread_attr_init", error);
+    }
+    error = ::pthread_attr_setstacksize(&attributes, static_cast<std::size_t>(bytes));
+    if (error != 0) {
+        ::pthread_attr_destroy(&attributes);
+        return failed("pthread_attr_setstacksize", error);
+    }
+    // What a thread created from now on starts with; the ones that exist keep their own.
+    error = ::pthread_setattr_default_np(&attributes);
+    ::pthread_attr_destroy(&attributes);
+    return error == 0 ? Result::success() : failed("pthread_setattr_default_np", error);
+#else
+    (void)bytes;
+    return Result::failure(
+        "set_thread_stack: this C library has no pthread_setattr_default_np, so the size of the "
+        "stacks would be the one the process was started with");
+#endif
 }
 
 Result LinuxOsResources::set_limit(Limit limit, std::uint64_t value) {

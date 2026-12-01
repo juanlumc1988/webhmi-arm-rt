@@ -48,6 +48,14 @@ namespace config {
 // on what a mistake (the wrong file) can make the daemon read.
 constexpr std::size_t kMaxConfigBytes = std::size_t{64} * 1024;
 
+// The stack of each thread the daemon creates. A limit on the memory of the process counts
+// them (the data limit is on address space, and a stack is address space), so the floor of
+// that limit is made of them, and so the daemon sets this size for its threads itself
+// (platform::IOsResources::set_thread_stack) before it creates one, and does not take the
+// one the process was started with: `ulimit -s`, which is not the daemon's to know, is the
+// size glibc gives a thread, and a floor that held at 8 MiB did not at 16.
+constexpr std::uint64_t kThreadStackBytes = std::uint64_t{8} * 1024 * 1024;
+
 // The profile used when the file does not name one.
 constexpr const char* kDefaultProfile = "shared";
 

@@ -40,6 +40,9 @@ public:
         return record("lock_memory",
                       std::string("lock_memory(") + (include_future ? "future" : "current") + ")");
     }
+    Result set_thread_stack(std::uint64_t bytes) override {
+        return record("set_thread_stack", "set_thread_stack(" + std::to_string(bytes) + ")");
+    }
     Result set_limit(Limit limit, std::uint64_t value) override {
         return record("set_limit", std::string("set_limit(") + to_string(limit) + "," +
                                        std::to_string(value) + ")");

@@ -2,9 +2,9 @@
 // Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
 // real-time workloads.
 //
-// IOsResources on Linux: sched_setaffinity, sched_setscheduler, setpriority, mlockall and
-// setrlimit. These change the process that calls them, for good, so the tests that use
-// them run in a child process of their own.
+// IOsResources on Linux: sched_setaffinity, sched_setscheduler, setpriority, mlockall,
+// setrlimit and pthread_setattr_default_np (glibc). These change the process that calls them, for
+// good, so the tests that use them run in a child process of their own.
 
 #ifndef WEBHMI_PLATFORM_LINUX_OS_RESOURCES_H
 #define WEBHMI_PLATFORM_LINUX_OS_RESOURCES_H
@@ -23,6 +23,7 @@ public:
     Result set_scheduler(SchedulerPolicy policy) override;
     Result set_nice(int nice) override;
     Result lock_memory(bool include_future) override;
+    Result set_thread_stack(std::uint64_t bytes) override;
     Result set_limit(Limit limit, std::uint64_t value) override;
 };
 

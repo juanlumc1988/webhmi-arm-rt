@@ -350,6 +350,10 @@ public:
         note();
         return inner.lock_memory(include_future);
     }
+    platform::Result set_thread_stack(std::uint64_t bytes) override {
+        note();
+        return inner.set_thread_stack(bytes);
+    }
     platform::Result set_limit(platform::Limit limit, std::uint64_t value) override {
         note();
         return inner.set_limit(limit, value);
@@ -387,9 +391,9 @@ TEST(DaemonResources, AreAppliedInTheOrderOfTheContractAndBeforeTheServerExists)
     std::string error;
     ASSERT_TRUE(daemon.start(options, &error)) << error;
 
-    const std::vector<std::string> expected = {"set_limit(open_files,80)",
-                                               "set_limit(data,67108864)", "set_cpu_affinity(2,3)",
-                                               "set_scheduler(batch)", "set_nice(12)"};
+    const std::vector<std::string> expected = {
+        "set_limit(open_files,80)", "set_limit(data,67108864)", "set_thread_stack(8388608)",
+        "set_cpu_affinity(2,3)",    "set_scheduler(batch)",     "set_nice(12)"};
     EXPECT_EQ(os.inner.calls(), expected);
     EXPECT_EQ(os.calls_while_serving, 0)
         << "the threads of the server inherit what is applied, so it comes before them";
@@ -397,9 +401,10 @@ TEST(DaemonResources, AreAppliedInTheOrderOfTheContractAndBeforeTheServerExists)
     EXPECT_EQ(http_exchange(daemon.port(), "GET", "/api/v1/health").status, 200);
 
     // What was applied is in the log, for whoever looks at why the process behaves as it does.
-    ASSERT_GE(log.size(), 5U);
+    ASSERT_GE(log.size(), 6U);
     EXPECT_EQ(log[0], "applied: open files 80");
-    EXPECT_EQ(log[4], "applied: nice 12");
+    EXPECT_EQ(log[2], "applied: thread stacks 8388608 bytes");
+    EXPECT_EQ(log[5], "applied: nice 12");
 }
 
 TEST(DaemonResources, WhatTheProfileDoesNotSetIsNotAskedFor) {
@@ -410,7 +415,8 @@ TEST(DaemonResources, WhatTheProfileDoesNotSetIsNotAskedFor) {
     std::string error;
     ASSERT_TRUE(daemon.start(local_config(), &error)) << error;
 
-    const std::vector<std::string> expected = {"set_limit(open_files,80)", "set_scheduler(other)",
+    const std::vector<std::string> expected = {"set_limit(open_files,80)",
+                                               "set_thread_stack(8388608)", "set_scheduler(other)",
                                                "set_nice(10)"};
     EXPECT_EQ(os.inner.calls(), expected) << "no CPUs and no memory limit were configured";
 }
@@ -422,8 +428,9 @@ TEST(DaemonResources, AFailureStopsTheStartAtThatStepAndNothingRuns) {
         std::size_t calls_made;  // the failed one counts: it was asked
     };
     for (const Case& c :
-         {Case{"set_limit", "open files 80", 1}, Case{"set_scheduler", "scheduler other", 2},
-          Case{"set_nice", "nice 10", 3}}) {
+         {Case{"set_limit", "open files 80", 1},
+          Case{"set_thread_stack", "thread stacks 8388608 bytes", 2},
+          Case{"set_scheduler", "scheduler other", 3}, Case{"set_nice", "nice 10", 4}}) {
         WatchingOs os;
         os.inner.fail(c.call, "refused for the test");
         Daemon::Dependencies dependencies;
@@ -450,8 +457,9 @@ TEST(DaemonResources, ASettingThatFailsIsNotLoggedAsApplied) {
     dependencies.log = [&log](config::LogLevel, const std::string& line) { log.push_back(line); };
     Daemon daemon(std::move(dependencies));
     EXPECT_FALSE(daemon.start(local_config(), nullptr));
-    ASSERT_EQ(log.size(), 1U) << "only the first step was applied";
+    ASSERT_EQ(log.size(), 2U) << "only the first two steps were applied";
     EXPECT_EQ(log[0], "applied: open files 80");
+    EXPECT_EQ(log[1], "applied: thread stacks 8388608 bytes");
 }
 
 TEST(DaemonResources, ARetryAfterAFailedApplyStartsWhenTheCauseIsGone) {
@@ -468,7 +476,7 @@ TEST(DaemonResources, ARetryAfterAFailedApplyStartsWhenTheCauseIsGone) {
     second.os = &working;
     Daemon again(std::move(second));
     EXPECT_TRUE(again.start(local_config(), nullptr));
-    EXPECT_EQ(working.inner.calls().size(), 3U);
+    EXPECT_EQ(working.inner.calls().size(), 4U);
 }
 
 TEST(DaemonResources, AnInvalidConfigurationIsRefusedBeforeAnythingIsApplied) {

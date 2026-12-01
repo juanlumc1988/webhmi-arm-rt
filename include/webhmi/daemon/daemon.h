@@ -12,10 +12,11 @@
 //
 // What the configuration asks of the process is put into effect first, before anything
 // else exists and before the server's threads do (platform/apply_resources.h): the limits
-// on files and memory, the CPUs, the policy and the niceness, so that all of the daemon,
-// the loading of the front end included, runs under them, and its threads inherit them. A
-// setting that cannot be put into effect stops the start: a daemon that was asked to leave
-// the real-time side its CPUs and could not does not run as if it had.
+// on files and memory, the size of the stacks, the CPUs, the policy and the niceness, so that
+// all of the daemon, the loading of the front end included, runs under them, and its threads
+// inherit them. A setting that cannot be put into effect stops the start: a daemon that was
+// asked to leave the real-time side its CPUs and could not does not run as if it had. Nor does
+// it run if the system will not give it its threads: that is an error of start(), not an abort.
 //
 // The limits of the profile reach the server too: how many connections it holds at once
 // (the next is closed), how long it waits for a client to read and write and between

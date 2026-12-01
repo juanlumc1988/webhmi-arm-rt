@@ -9,17 +9,21 @@
 //                                the profile and some room: a ceiling that is the second
 //                                line behind the server's own cap on connections
 //   2. the limit on memory       if the configuration sets one
-//   3. the CPUs it may run on    if the configuration names any
-//   4. the scheduling policy
-//   5. the niceness
+//   3. the thread stacks         config::kThreadStackBytes for every thread made from here on,
+//                                the size the floor of the memory limit is made of, and not
+//                                the `ulimit -s` the process happens to have
+//   4. the CPUs it may run on    if the configuration names any
+//   5. the scheduling policy
+//   6. the niceness
 //
 // The restrictions on what is taken come first, and the changes of priority last, so that a
 // failure part way leaves the process restricted and not promoted. It stops at the first
 // failure: a configuration whose limits could not be put into effect is not run with some
 // of them, and the failure says which step, so that the daemon can refuse to start.
 //
-// It has to run before the threads of the server exist: the CPUs, the policy and the
-// niceness belong to the thread that sets them and are inherited by the ones it creates.
+// It has to run before the threads of the server exist: the stack size, the CPUs, the policy
+// and the niceness belong to the thread that sets them, or are the default for the ones made
+// afterwards, and are inherited by the ones it creates.
 
 #ifndef WEBHMI_PLATFORM_APPLY_RESOURCES_H
 #define WEBHMI_PLATFORM_APPLY_RESOURCES_H

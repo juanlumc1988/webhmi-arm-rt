@@ -6,6 +6,7 @@
 // and what is done about a failure; with the real one, in a child process, that the system
 // really was changed, that what is refused is refused, and that nothing is half applied.
 
+#include <pthread.h>
 #include <sched.h>
 #include <sys/resource.h>
 
@@ -56,6 +57,22 @@ int nice_now() {
     return ::getpriority(PRIO_PROCESS, 0);
 }
 
+// The stack a thread created now gets, as that thread reports it about itself.
+std::size_t stack_of_a_new_thread() {
+    std::atomic<std::size_t> size{0};
+    std::thread thread([&size] {
+        pthread_attr_t attributes;
+        std::size_t bytes = 0;
+        if (::pthread_getattr_np(::pthread_self(), &attributes) == 0) {
+            ::pthread_attr_getstacksize(&attributes, &bytes);
+            ::pthread_attr_destroy(&attributes);
+        }
+        size = bytes;
+    });
+    thread.join();
+    return size;
+}
+
 }  // namespace
 
 // ---- the fake ------------------------------------------------------------------------------
@@ -63,15 +80,16 @@ int nice_now() {
 TEST(FakeOsResources, WritesDownWhatItIsAskedInOrderAndChangesNothing) {
     FakeOsResources os;
     EXPECT_TRUE(os.set_limit(Limit::kOpenFiles, 80).ok);
+    EXPECT_TRUE(os.set_thread_stack(8388608).ok);
     EXPECT_TRUE(os.set_cpu_affinity({2, 3}).ok);
     EXPECT_TRUE(os.set_scheduler(SchedulerPolicy::kBatch).ok);
     EXPECT_TRUE(os.set_nice(19).ok);
     EXPECT_TRUE(os.lock_memory(true).ok);
     EXPECT_TRUE(os.lock_memory(false).ok);
-    EXPECT_EQ(os.calls(),
-              (std::vector<std::string>{"set_limit(open_files,80)", "set_cpu_affinity(2,3)",
-                                        "set_scheduler(batch)", "set_nice(19)",
-                                        "lock_memory(future)", "lock_memory(current)"}));
+    EXPECT_EQ(os.calls(), (std::vector<std::string>{
+                              "set_limit(open_files,80)", "set_thread_stack(8388608)",
+                              "set_cpu_affinity(2,3)", "set_scheduler(batch)", "set_nice(19)",
+                              "lock_memory(future)", "lock_memory(current)"}));
     EXPECT_EQ(nice_now(), nice_now()) << "and the process it runs in is as it was";
 }
 
@@ -96,20 +114,24 @@ TEST(ApplyResources, AProfileIsAppliedInTheOrderTheHeaderPromises) {
     EXPECT_TRUE(report.ok()) << report.failure();
     EXPECT_EQ(os.calls(), (std::vector<std::string>{
                               "set_limit(open_files,80)",  // 16 connections and 64 of room
-                              "set_limit(data,67108864)", "set_cpu_affinity(2,3)",
-                              "set_scheduler(other)", "set_nice(10)"}));
-    ASSERT_EQ(report.steps.size(), 5U);
+                              "set_limit(data,67108864)",
+                              "set_thread_stack(8388608)",  // the 8 MiB the floor is made of
+                              "set_cpu_affinity(2,3)", "set_scheduler(other)", "set_nice(10)"}));
+    ASSERT_EQ(report.steps.size(), 6U);
     EXPECT_EQ(report.steps[0].what, "open files 80");
-    EXPECT_EQ(report.steps[4].what, "nice 10");
+    EXPECT_EQ(report.steps[2].what, "thread stacks 8388608 bytes");
+    EXPECT_EQ(report.steps[5].what, "nice 10");
     EXPECT_EQ(report.failure(), "");
 }
 
 TEST(ApplyResources, WhatIsNotConfiguredIsNotAskedFor) {
     FakeOsResources os;
     EXPECT_TRUE(apply_resources(profile("shared"), &os).ok());
-    EXPECT_EQ(os.calls(), (std::vector<std::string>{"set_limit(open_files,80)",
-                                                    "set_scheduler(other)", "set_nice(10)"}))
-        << "no memory limit and no CPUs in the profile: those are not called";
+    EXPECT_EQ(os.calls(),
+              (std::vector<std::string>{"set_limit(open_files,80)", "set_thread_stack(8388608)",
+                                        "set_scheduler(other)", "set_nice(10)"}))
+        << "no memory limit and no CPUs in the profile: those are not called, and the stacks "
+           "are, whatever the profile";
 }
 
 TEST(ApplyResources, EachProfileAsksForItsOwnFigures) {
@@ -127,7 +149,9 @@ TEST(ApplyResources, EachProfileAsksForItsOwnFigures) {
     for (const Case& c : cases) {
         FakeOsResources os;
         ASSERT_TRUE(apply_resources(profile(c.name), &os).ok()) << c.name;
-        EXPECT_EQ(os.calls(), (std::vector<std::string>{c.files, c.scheduler, c.nice})) << c.name;
+        EXPECT_EQ(os.calls(), (std::vector<std::string>{c.files, "set_thread_stack(8388608)",
+                                                        c.scheduler, c.nice}))
+            << c.name;
     }
 }
 
@@ -149,10 +173,9 @@ TEST(ApplyResources, StopsAtTheFirstFailureAndSaysWhichStep) {
         const char* step;
         std::size_t done;  // calls made, the failing one included
     } cases[] = {
-        {"set_limit", "open files 68", 1},
-        {"set_cpu_affinity", "CPUs 1", 3},
-        {"set_scheduler", "scheduler batch", 4},
-        {"set_nice", "nice 19", 5},
+        {"set_limit", "open files 68", 1}, {"set_thread_stack", "thread stacks 8388608 bytes", 3},
+        {"set_cpu_affinity", "CPUs 1", 4}, {"set_scheduler", "scheduler batch", 5},
+        {"set_nice", "nice 19", 6},
     };
     for (const auto& k : cases) {
         FakeOsResources os;
@@ -181,7 +204,7 @@ TEST(ApplyResources, ASuccessfulReportSaysNothingWentWrong) {
     const ApplyReport report = apply_resources(profile("dedicated"), &os);
     EXPECT_TRUE(report.ok());
     EXPECT_EQ(report.failure(), "");
-    EXPECT_EQ(report.steps.size(), 3U);
+    EXPECT_EQ(report.steps.size(), 4U);
 }
 
 // ---- the real one, in a child process ---------------------------------------------------------
@@ -396,6 +419,30 @@ TEST(LinuxOsResources, ThreadsMadeAfterwardsInheritWhatIsAppliedAndEarlierOnesDo
                       return 11;
                   }
                   return before_nice != 15 ? 0 : 12;
+              }),
+              0);
+}
+
+// The stack of a thread is what the daemon's floor of memory is made of, and it is the size glibc
+// takes from `ulimit -s` when the process starts, which the daemon does not choose: measured, the
+// minimal profile at its floor of 32 MiB started with a stack limit of 8 MiB and aborted
+// creating its threads with 16. So the daemon sets it, for the threads it creates from then on.
+TEST(LinuxOsResources, ThreadsMadeAfterwardsHaveTheStackAskedForWhateverTheProcessHad) {
+    EXPECT_EQ(in_child([] {
+                  LinuxOsResources os;
+                  constexpr std::size_t kOne   = std::size_t{1} * 1024 * 1024;
+                  constexpr std::size_t kThree = std::size_t{3} * 1024 * 1024;
+                  if (!os.set_thread_stack(kOne).ok || stack_of_a_new_thread() != kOne) {
+                      return 10;
+                  }
+                  if (!os.set_thread_stack(kThree).ok || stack_of_a_new_thread() != kThree) {
+                      return 11;
+                  }
+                  // What cannot be a stack is refused, and the last good size is still the one.
+                  if (os.set_thread_stack(1).ok || os.set_thread_stack(0).ok) {
+                      return 12;
+                  }
+                  return stack_of_a_new_thread() == kThree ? 0 : 13;
               }),
               0);
 }

@@ -101,6 +101,10 @@ public:
         return queued;
     }
 
+    // Joins the threads even if the library never took the pool over (it was made, and then the
+    // listening thread could not be). A joinable std::thread destroyed ends the process.
+    ~CappedPool() override { pool_.shutdown(); }
+
     void shutdown() override { pool_.shutdown(); }
 
 private:
@@ -151,9 +155,22 @@ bool HttplibServer::start(const ServerConfig& config, Dispatcher dispatcher, std
     const std::size_t threads         = config.threads;
     const std::size_t max_connections = config.max_connections;
 
-    server.new_task_queue = [threads, max_connections] {
-        return new CappedPool(threads, max_connections);
-    };
+    // The pool is made here, in the thread that called start(), and handed to the library when
+    // it asks for it. The library asks from the thread it listens in, and the pool makes its
+    // threads when it is made: if the system will not give them (a limit on the memory or on
+    // the tasks of the process, which is what a configuration can set), the exception would be
+    // thrown in a thread nobody catches in and end the process, with no word of why. Made
+    // here, it is an error that start() reports.
+    std::unique_ptr<CappedPool> pool;
+    try {
+        pool = std::make_unique<CappedPool>(threads, max_connections);
+    } catch (const std::exception& e) {
+        return fail(std::string("cannot create the ") + std::to_string(threads) +
+                    " serving threads: " + e.what() +
+                    " (the process may be limited in memory or in tasks)");
+    }
+    const auto handed     = std::make_shared<std::unique_ptr<CappedPool>>(std::move(pool));
+    server.new_task_queue = [handed] { return handed->release(); };
     server.set_read_timeout(std::chrono::milliseconds(config.read_timeout_ms));
     server.set_write_timeout(std::chrono::milliseconds(config.write_timeout_ms));
     // The library counts the keep-alive timeout in whole seconds, and its
@@ -245,11 +262,16 @@ bool HttplibServer::start(const ServerConfig& config, Dispatcher dispatcher, std
     }
     impl->port = static_cast<std::uint16_t>(bound);
 
-    Impl* raw      = impl.get();
-    impl->listener = std::thread([raw] {
-        raw->server.listen_after_bind();
-        raw->listener_returned.store(true);
-    });
+    Impl* raw = impl.get();
+    try {
+        impl->listener = std::thread([raw] {
+            raw->server.listen_after_bind();
+            raw->listener_returned.store(true);
+        });
+    } catch (const std::exception& e) {
+        return fail(std::string("cannot create the listening thread: ") + e.what() +
+                    " (the process may be limited in memory or in tasks)");
+    }
 
     // Return once it is listening. wait_until_ready() would hang if listen
     // failed at once, so look for both outcomes.

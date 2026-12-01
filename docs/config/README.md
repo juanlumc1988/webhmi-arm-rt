@@ -76,16 +76,20 @@ had.
 |---|---|---|---|
 | 1 | open files | `RLIMIT_NOFILE` = `max_connections` + 64 | the second line behind the server's own cap on connections |
 | 2 | memory | `RLIMIT_DATA` = `memory_limit_bytes` | only if set; counts the stacks of the threads, hence the floor above |
-| 3 | CPUs | `sched_setaffinity`, read back | only if `cpu_affinity` is not empty; a CPU that is not there is an error, not a partial application |
-| 4 | policy | `sched_setscheduler` | `other`, `batch` or `idle`; never real-time |
-| 5 | niceness | `setpriority` | never below the current one |
+| 3 | thread stacks | `pthread_setattr_default_np` = 8 MiB | always, for every thread made afterwards: the size the floor above is made of, and not the `ulimit -s` the process came with (glibc takes that one when the process starts) |
+| 4 | CPUs | `sched_setaffinity`, read back | only if `cpu_affinity` is not empty; a CPU that is not there is an error, not a partial application |
+| 5 | policy | `sched_setscheduler` | `other`, `batch` or `idle`; never real-time |
+| 6 | niceness | `setpriority` | never below the current one |
 
 Limits are lowered, never raised past the hard limit the service manager gave (`LimitNOFILE=`,
 `MemoryMax=`). The restrictions on what is taken come first and the changes of priority last, so a
-failure part way leaves the process restricted and not promoted. The CPUs, the policy and the
-niceness belong to the thread that sets them and are inherited by the ones it creates later, which is
-why this is done before the server starts its threads; the tests read them from `/proc/<pid>/task/*`
-to prove it.
+failure part way leaves the process restricted and not promoted. The stack size, the CPUs, the policy
+and the niceness belong to the thread that sets them, or are the default of the ones made afterwards,
+and are inherited by the ones it creates later, which is why this is done before the server starts its
+threads; the tests read them from `/proc/<pid>/task/*` to prove it. If the system will not give the
+server its threads (a limit on memory or on tasks), `webhmid` stops with exit status 1 and says
+`cannot create the N serving threads`, and does not abort. The thread stacks need glibc: on another C
+library the step fails, and so does the start, which says why.
 
 `server.listen`, `port`, `threads`, `max_connections`, the three timeouts and `max_body_bytes` reach
 the server (at most `max_connections` connections are held at once; the next is closed). Not yet

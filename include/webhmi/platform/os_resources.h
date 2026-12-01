@@ -82,6 +82,12 @@ public:
     // locked-memory limit does not allow it.
     virtual Result lock_memory(bool include_future) = 0;
 
+    // Makes every thread created from now on have a stack of `bytes`, whatever the process
+    // was started with (`ulimit -s`). Threads that exist keep theirs. Not a setting of the
+    // configuration: the memory limit's floor is made of these stacks (config::
+    // kThreadStackBytes), so the daemon fixes them before it creates a thread.
+    virtual Result set_thread_stack(std::uint64_t bytes) = 0;
+
     // Sets the soft and hard limit of the process to `value`. Never above the hard limit
     // that is there, which is the service manager's (LimitNOFILE=, MemoryMax=): a limit
     // is lowered here, not raised past what was granted.

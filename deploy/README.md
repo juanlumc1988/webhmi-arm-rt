@@ -43,7 +43,7 @@ reverse proxy that does the authentication), not a default.
 
 ## What each unit says, and why twice
 
-The daemon puts its profile into effect itself (`docs/config/`: files, memory, CPUs, policy,
+The daemon puts its profile into effect itself (`docs/config/`: files, memory, thread stacks, CPUs, policy,
 niceness, and a cap on connections). The unit asks the service manager for the same, so that the
 hard limits hold even if the daemon does not (defence in depth), and adds what only a service
 manager can: a share of the CPU (`CPUWeight=`, `CPUQuota=`), a ceiling on the memory the process

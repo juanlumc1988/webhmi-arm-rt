@@ -62,6 +62,12 @@ ApplyReport apply_resources(const config::Config& config, IOsResources* os) {
               os->set_limit(Limit::kData, config.resources.memory_limit_bytes))) {
         return report;
     }
+    // Every thread made from here on has this stack, whatever `ulimit -s` the process came with:
+    // it is what the floor of the memory limit is made of.
+    if (!step("thread stacks " + std::to_string(config::kThreadStackBytes) + " bytes",
+              os->set_thread_stack(config::kThreadStackBytes))) {
+        return report;
+    }
     if (!config.resources.cpu_affinity.empty()) {
         std::string cpus;
         for (const std::uint32_t cpu : config.resources.cpu_affinity) {

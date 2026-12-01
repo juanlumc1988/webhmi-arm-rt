@@ -4,10 +4,13 @@
 
 #include "webhmi/http/httplib_server.h"
 
+#include <sys/resource.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -15,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include "child_run.h"
+#include "sanitized.h"  // IWYU pragma: keep
 #include "tcp_client.h"
 #include "webhmi/http/router.h"
 #include "webhmi/http/server.h"
@@ -622,4 +627,56 @@ TEST_F(HttplibServerTest, StoppingWaitsForARequestInProgress) {
     server_.stop();
     client.join();
     EXPECT_EQ(status.load(), 200) << "a request that was being served is finished, not cut off";
+}
+
+// The threads of the pool are made by the library when it is made, and what a configuration can
+// set (a limit on memory, on tasks) can leave the process unable to give them. That is an error
+// start() reports, not an exception thrown in a thread nobody catches in, which ends the process
+// with no word of why: found when a memory limit at the floor, which assumed a stack of 8 MiB,
+// met a process whose stacks were 16.
+TEST_F(HttplibServerTest, AProcessThatCannotGiveItThreadsGetsAnErrorNotAnAbort) {
+#if defined(WEBHMI_SANITIZED)
+    GTEST_SKIP() << "a sanitizer's shadow memory is counted against the limit";
+#endif
+#ifdef WEBHMI_EMULATED
+    GTEST_SKIP() << "qemu-user accepts a data limit and does not apply it";
+#endif
+    EXPECT_EQ(webhmi::testing_support::in_child([] {
+                  // A little over what this process already has, and far less than 64 stacks.
+                  std::uint64_t used_kib = 0;
+                  std::ifstream status("/proc/self/status");
+                  for (std::string line; std::getline(status, line);) {
+                      if (line.compare(0, 7, "VmData:") == 0) {
+                          used_kib = std::strtoull(line.c_str() + 7, nullptr, 10);
+                          break;
+                      }
+                  }
+                  if (used_kib == 0) {
+                      return 21;
+                  }
+                  rlimit limit;
+                  limit.rlim_cur = limit.rlim_max =
+                      static_cast<rlim_t>((used_kib + 512) * std::uint64_t{1024});
+                  if (::setrlimit(RLIMIT_DATA, &limit) != 0) {
+                      return 22;
+                  }
+
+                  // More threads than the stacks glibc keeps from the threads that ended in this
+                  // process before the fork (it reuses them without asking for memory).
+                  HttplibServer server;
+                  ServerConfig c    = config();
+                  c.threads         = 64;
+                  c.max_connections = 64;
+                  std::string error;
+                  const bool started = server.start(
+                      c, [](const Request&) { return Response::json(200, "{}"); }, &error);
+                  if (started) {
+                      return 10;  // it should not have had the threads
+                  }
+                  if (error.find("cannot create") == std::string::npos) {
+                      return 11;
+                  }
+                  return server.running() ? 12 : 0;
+              }),
+              0);
 }
