@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "webhmi configuration",
+  "description": "The configuration file of the web side. Every key is optional: the profile named by `profile` (shared if none) supplies what the file does not say, and an object given for a section changes only the keys it contains. This schema is for editors; the program's own validation is authoritative and also checks what a schema cannot say (the threads and WebSockets must not exceed the connections, a CPU may not be listed twice, a memory limit is 0 or at least 8 MiB, the region name's characters). Point an editor at it with a top-level \"$schema\" key, which the program accepts and ignores.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "profile": {
+      "type": "string",
+      "enum": ["dedicated", "minimal", "shared"],
+      "description": "The resource profile the values below are laid over. dedicated: cores to spare, a larger pool, a high telemetry rate. shared (the default): the real-time side is present, one or two threads at low priority. minimal: a demanding real-time side and little CPU and RAM."
+    },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "listen": { "type": "string", "minLength": 1, "maxLength": 255, "description": "Address to listen on. The loopback by default: nothing is exposed unasked." },
+        "port": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "0 picks a free port." },
+        "threads": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Requests served at once." },
+        "max_connections": { "type": "integer", "minimum": 1, "maximum": 1024, "description": "Open connections, WebSockets included." },
+        "max_body_bytes": { "type": "integer", "minimum": 0, "maximum": 16777216, "description": "Larger request bodies are refused with 413." },
+        "read_timeout_ms": { "type": "integer", "minimum": 1, "maximum": 600000 },
+        "write_timeout_ms": { "type": "integer", "minimum": 1, "maximum": 600000 },
+        "idle_timeout_ms": { "type": "integer", "minimum": 0, "maximum": 600000, "description": "How long a connection may sit between requests; 0 closes it after each response." }
+      }
+    },
+    "bridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "region": { "type": "string", "minLength": 2, "maxLength": 49, "description": "The shared-memory region of the real-time process: a '/', then letters, digits, '.', '_' or '-'." },
+        "stale_after_ms": { "type": "integer", "minimum": 1, "maximum": 86400000, "description": "A status older than this is reported as stale." }
+      }
+    },
+    "frontend": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "static_dir": { "type": "string", "maxLength": 4096, "description": "A directory with the front end, read once at start. Empty: only the API is served." }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "minLength": 1, "maxLength": 32, "description": "The authentication mode. `none` is the only one there is yet." }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rate_hz": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Telemetry pushed to each client per second; 0 pushes none." },
+        "max_websockets": { "type": "integer", "minimum": 0, "maximum": 1024 }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu_affinity": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": { "type": "integer", "minimum": 0, "maximum": 1023 },
+          "description": "The CPUs the web side may run on. Empty leaves it where the system puts it."
+        },
+        "scheduler": { "type": "string", "enum": ["other", "batch", "idle"], "description": "Never a real-time policy: the web side must not compete with the real-time one." },
+        "nice": { "type": "integer", "minimum": 0, "maximum": 19, "description": "Never negative." },
+        "memory_limit_bytes": { "type": "integer", "minimum": 0, "maximum": 68719476736, "description": "0 for none, otherwise at least 8 MiB. The hard limit is the service manager's (MemoryMax=)." }
+      }
+    },
+    "log": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": { "type": "string", "enum": ["error", "warn", "info", "debug"] }
+      }
+    }
+  }
+}

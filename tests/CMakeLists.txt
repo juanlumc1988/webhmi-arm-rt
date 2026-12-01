@@ -25,6 +25,11 @@ add_executable(webhmi_unit_tests
     unit/test_api_routes.cpp
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
+    unit/test_config.cpp
+    unit/test_config_layers.cpp
+    unit/test_config_profiles.cpp
+    unit/test_config_schema.cpp
+    unit/test_config_strict_json.cpp
     unit/test_daemon.cpp
     unit/test_daemon_options.cpp
     unit/test_daemon_process.cpp
@@ -46,9 +51,11 @@ add_executable(webhmi_unit_tests
     unit/test_static_site.cpp
     unit/test_triple_buffer.cpp
     unit/test_version.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::http_httplib webhmi::api webhmi::daemon webhmi::rt_sim
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::http_httplib webhmi::api webhmi::daemon webhmi::config webhmi::rt_sim
     nlohmann_json::nlohmann_json GTest::gtest_main)
-target_include_directories(webhmi_unit_tests PRIVATE unit)
+# src/config: the strict reader and the merge are tested on their own, through
+# the private header they have.
+target_include_directories(webhmi_unit_tests PRIVATE unit ${PROJECT_SOURCE_DIR}/src/config)
 # Tests that measure the kernel (page faults) mean nothing when a user-mode
 # emulator is running the binary: they would count the emulator's own.
 if(CMAKE_CROSSCOMPILING_EMULATOR)
