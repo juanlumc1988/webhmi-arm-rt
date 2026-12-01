@@ -3,11 +3,11 @@ Embedded web HMI for ARM Linux devices, served by a lightweight C++ server that 
 
 **Status: early.** The web side runs end to end against a simulated real-time process: a
 browser shows the real-time side's status, served by a C++ daemon that reads it through
-shared memory. There is no target hardware, and none is expected, so nothing here has been
-measured on a board: the property the project is named for (the web side not disturbing a
-real-time deadline) is **untested**, and no release claims it. What covers each risk meanwhile, what
-does not, and the procedure for the day there is a board, are in
-[`docs/hardware-validation.md`](docs/hardware-validation.md) ([ADR-0006](docs/adr/0006-scope-without-target-hardware.md)).
+shared memory. There is no target hardware, and the project is planned to close at `1.0.0` without
+one: the property it is named for (the web side not disturbing a real-time deadline) is **designed
+for and not measured on any board**, and no release claims it as measured. What was tested, what was not,
+and the procedure for whoever has a board, are in [`docs/hardware-validation.md`](docs/hardware-validation.md)
+([ADR-0006](docs/adr/0006-scope-without-target-hardware.md)).
 
 - [`docs/initial-scope.md`](docs/initial-scope.md): original context and scope (architecture, resource profiles, RT-coexistence requirements, test strategy).
 - [`docs/roadmap.md`](docs/roadmap.md): epics, milestones, open decisions, and how work is split into pull requests and milestone branches.
@@ -62,7 +62,7 @@ does not, and the procedure for the day there is a board, are in
   measure the latency of a real-time thread with the web side not there and with it loaded
   (`cyclictest`, `wrk`, WebSocket clients, `stress-ng`), and the evaluator that decides whether the
   deadline was kept. Its dry run on a host, which validates nothing about the product, is in
-  [`docs/benchmarks/`](docs/benchmarks/host-dry-run.md); the real run is E7.4, on the hardware, which is blocked: there is no board.
+  [`docs/benchmarks/`](docs/benchmarks/host-dry-run.md); the real run is E7.4, on the hardware: an open validation for whoever has a board, not a gate of the project.
 
 ## Trying it
 

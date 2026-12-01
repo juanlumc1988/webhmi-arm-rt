@@ -3,22 +3,25 @@ SPDX-License-Identifier: Apache-2.0
 Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with real-time workloads.
 -->
 
-# What is validated without a board, and what waits for one
+# Validation status: what was tested without a board, and the limit that stays
 
-There is no target board, and none is expected ([ADR-0006](adr/0006-scope-without-target-hardware.md)).
-This page says, risk by risk, **what covers it today, what that does not show, and what to run on the day
-there is hardware**, so that nothing is claimed beyond its evidence and the day is a run and not a project.
+There is no target board, and the project is closed at `1.0.0` without one
+([ADR-0006](adr/0006-scope-without-target-hardware.md)). This page is where that limit is written: risk by
+risk, **what covers it, what that does not show, and what to run if you have the hardware**, so that nothing
+is claimed beyond its evidence and whoever puts this on a board knows what they are taking on.
 
 ## What a release may claim
 
 | | May say | Must not say |
 |---|---|---|
-| Any `0.x` | The web side builds and passes its tests on x86-64 and, under `qemu-user`, on armv7 and aarch64, with GCC and Clang, under ASan, UBSan and TSan. It applies a resource profile to its own process, and the bridge never blocks the real-time side *in the tests that exercise it*. | That it coexists with a real-time workload on a board, that a deadline is kept, or any latency, memory or throughput figure as a figure of the board. |
-| `1.0.0` | The above, **and** a run of E7.4 on hardware, per profile, with its result in `docs/benchmarks/<hardware>.md`. | |
+| Every release, `1.0.0` included | The web side builds and passes its tests on x86-64 and, under `qemu-user`, on armv7 and aarch64, with GCC and Clang, under ASan, UBSan and TSan. Its interfaces (HTTP API, WebSocket protocol, configuration schema, bridge contract) are versioned. It applies a resource profile to its own process, and the bridge never blocks the real-time side *in the tests that exercise it*. It is **designed** not to disturb a real-time side (no lock, allocation or I/O on the RT side; profiles; isolation steps in `deploy/`), with a harness to check it. | That it coexists with a real-time workload on a board, that a deadline is kept, or any latency, memory or throughput figure as a figure of the board. That TLS is done on the device. |
+
+A `1.x` release that includes a run of E7.4 (below) on a named board may say what that run showed, for
+that board, and no more.
 
 ## Risk by risk
 
-| Risk | What covers it today | What that does not show | On the day (E7.4 and around it) |
+| Risk | What covers it | What that does not show | To close it (needs the hardware) |
 |---|---|---|---|
 | **The web side makes the real-time side miss its deadline** (the property the project is named for) | The harness, built and dry-run on a host ([`host-dry-run.md`](benchmarks/host-dry-run.md)): two measurements, load, stress, an evaluator with tests. By design the bridge has no lock, allocation or I/O on the RT side, and the tests check what they can (counters, saturation by rejecting). | Any number. A shared virtual machine's own jitter (14 to 27 ms worst cycle with the web side stopped) is larger than any effect. `qemu-system` timing is emulated. | The procedure below, per profile. |
 | **Memory ordering of the lock-free bridge** (SPSC ring, seqlock, triple buffer) on weakly ordered cores | Designed with explicit orderings; 32-bit atomics are asserted lock-free at build time (`test_platform`), on every architecture the CI builds; TSan on x86-64; stress under `qemu-user` armv7 and aarch64. | Real reordering. `qemu-user` on an x86 host does not reproduce it (roadmap §8), and TSan does not model fences well (roadmap §7, item 3). | The concurrent tests of the bridge (`test_spsc_ring`, `test_seqlock`, `test_triple_buffer`, `test_shm_bridge_reader`, `test_command_channel`, `test_shm_region`, repeated with `--gtest_repeat`) and `webhmi-bench-transport`, **natively** on the target cores, for hours. |
@@ -27,9 +30,11 @@ there is hardware**, so that nothing is claimed beyond its evidence and the day 
 | **TLS on the device** (D8) | Not built: termination at a proxy is the default ([ADR-0006](adr/0006-scope-without-target-hardware.md)). | The CPU and RAM cost of a handshake and a session on the board. | Measure it before deciding; an ADR of its own. |
 | **`PREEMPT_RT` on the board's kernel** (D6) | Nothing. | Whether the SoC's kernel is preemptible enough for the deadline, with or without the web side. | `uname -v` shows `PREEMPT_RT`; the baseline run of the procedure below fails first if it is not. |
 
-## The procedure of E7.4, per profile
+## The procedure of E7.4, per profile (open validation)
 
-For `dedicated`, `shared` and `minimal`, on the board, in this order:
+It is not a gate of the project and nothing waits for it: whoever has a board can run it, and its
+result is a document and, if it changes anything, a `1.x` release. For `dedicated`, `shared` and
+`minimal`, on the board, in this order:
 
 1. **Prepare.** A kernel with `PREEMPT_RT` (`uname -v`); the command line and the cpuset partition of
    [`deploy/README.md`](../deploy/README.md) for the CPUs the real-time side takes; `cyclictest`
@@ -61,7 +66,7 @@ For `dedicated`, `shared` and `minimal`, on the board, in this order:
    or the 99.9th percentile broke, and the profile's `nice`, CPU share and thread count are what to
    change, then run again.
 
-## Substitutes, if one turns up
+## Substitutes, if a machine is at hand
 
 None of these validates the product. Each is a step that is free to take if the machine exists, with what
 it would and would not show:
@@ -76,4 +81,4 @@ it would and would not show:
   RT side) hold. It understates the contention of a SoC's shared caches and memory bus, and says nothing
   of the absolute deadline.
 * **A real `systemd`** (any Linux host with root, including a CI runner): start the units of `deploy/`
-  and read the limits back. Planned for E6.3, where the runner allows it.
+  and read the limits back. Part of E6.3, where the runner allows it.

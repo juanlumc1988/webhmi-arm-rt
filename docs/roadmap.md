@@ -53,10 +53,10 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 | D3 | Test framework | E0.1 | **GoogleTest/gmock** (§10 of the document; gmock makes `IHttpServer` fakes easier), fetched with `FetchContent` pinned by tag + verified commit, as in `mirrortest/cmake/MtDependencies.cmake`. Alternative: vendored doctest (`rewind-mcu`, `bitwise-bus`), no network needed in CI. |
 | D4 | Configuration format | (closed) | **Decided: JSON**, the most widely known and used format for web configuration, familiar to the intended audience as well as to the author. One format only: no TOML, no YAML (dropped from the list in §6 of the original document). Parsed with `nlohmann/json` (MIT, header-only, C++11), pinned by tag + verified commit. Standard JSON only, so no comments: the keys are documented in the docs, optionally with a JSON Schema as an editor aid, and an unknown key is an error. The API is JSON as well. |
 | D5 | Front end | E8 | **Decided by [ADR-0003](adr/0003-front-end-framework-and-size-budget.md): Preact 10 + Vite + TypeScript, within a budget of 50 KB gzip for the initial load**, measured (the same page is 0.7 KB in vanilla, 6 KB in Preact, 46 KB in React) and checked by CI. Node only at build/CI time, never on the device (§2). |
-| D6 | SoC / ARM32 vs ARM64 / RT kernel | E7.4, E0.2 | Pending hardware (§12). Meanwhile, primary toolchain **armv7 `arm-linux-gnueabihf`** (the most restrictive case) and aarch64 as secondary. **There is no board and none is expected ([ADR-0006](adr/0006-scope-without-target-hardware.md)): it stays pending and nothing else waits on it.** |
+| D6 | SoC / ARM32 vs ARM64 / RT kernel | E7.4, E0.2 | **Closed ([ADR-0006](adr/0006-scope-without-target-hardware.md)): there is no board, so no SoC is chosen and the project targets generic ARMv7 and AArch64 Linux.** Primary toolchain **armv7 `arm-linux-gnueabihf`** (the most restrictive case), aarch64 as secondary. |
 | D7 | RT↔web transport: shm+SPSC vs non-blocking UNIX socket | E1.6 | Shm+SPSC by default; the socket stays as an alternative if the rate is low, **decided after measuring** with the simulator (E1.5). |
-| D8 | TLS on the device vs termination at a proxy | E6.2 | Decide with CPU/RAM data from the real hardware (§7.3, §8). **Default, with no hardware: termination at a proxy, the daemon listening on loopback only; in-process TLS deferred ([ADR-0006](adr/0006-scope-without-target-hardware.md)).** |
-| D9 | BSP integration (Yocto / Buildroot) | E9 | Pending knowing what the target hardware uses. With no board, E9 is reduced to installation that a host can test ([ADR-0006](adr/0006-scope-without-target-hardware.md)). |
+| D8 | TLS on the device vs termination at a proxy | E6.2 | **Closed ([ADR-0006](adr/0006-scope-without-target-hardware.md)): termination at a proxy, the daemon listening on loopback by default.** In-process TLS would need CPU/RAM data from real hardware (§7.3, §8): it is out of scope of 1.0.0 and written as a limit. |
+| D9 | BSP integration (Yocto / Buildroot) | E9 | **Closed ([ADR-0006](adr/0006-scope-without-target-hardware.md)): out of scope.** What is delivered is a tarball and a `.deb` per architecture and the install rules; a recipe is the integrator's. |
 
 ## 3. Epic map
 
@@ -69,9 +69,9 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 | **E4** WebSocket and telemetry | WS layer, rate-limited pump with backpressure | 4 | E1, E2, E3, E5.1 | Medium |
 | **E5** Server spike | Measurement harness, alternative adapters, ADR | 5 | E2 (E7 for RT latency) | Medium |
 | **E6** Security | Auth, TLS, hardening, audit, fuzzing | 6 | E2, E3 | Medium |
-| **E7** RT validation | cyclictest scripts, load, evaluator, results on hardware | 7 | E1.5 (E7.4 needs hardware) | **High** (depends on hardware) |
+| **E7** RT validation | cyclictest scripts, load, evaluator (E7.1-E7.3, in M4); the run on hardware (E7.4) is an open validation outside the milestones | 7 | E1.5 | Medium (E7.4 is not a gate) |
 | **E8** Front end | Scaffold, API mock, views, packaging | (in 2) | E0, D5 | Low |
-| **E9** BSP packaging | Installation (`cmake --install`, tarball or `.deb`) and versioning; Yocto/Buildroot recipe only once D9 is known | (not in the document) | D9, M3 | Low-medium |
+| **E9** Packaging and release | Install rules, tarball and `.deb` per architecture, versioning, licence inventory, the release (the content of M7) | (not in the document) | M3, E6 | Low |
 
 ### Dependency graph
 
@@ -95,13 +95,13 @@ flowchart LR
   E5 --> E7
   E6 --> E7
   E3 --> E9
-  E7 --> E9
+  E6 --> E9
 ```
 
-**Critical path:** `E0 → E1 → E2 → E5.1 → E4 → E6 → E7.4`. These can run in
+**Critical path:** `E0 → E1 → E2 → E5.1 → E4 → E6 → E9`. These can run in
 parallel: E3.1-E3.2 and E8 (they only need E0), E1 and E2 (the server uses a
 `FakeBridge` until E1 lands), and E7.1-E7.3 (the harness can be debugged on any
-Linux host, although only E7.4 validates anything).
+Linux host, although only E7.4, which is outside the path, validates anything).
 
 ## 4. Milestones (events)
 
@@ -113,12 +113,12 @@ Each milestone has a verifiable "done when".
 | **M1** | Bridge proven | SPSC and snapshot pass concurrent stress under TSan with no reports; the RT simulator writes and a separate process reads over shm, with correct drop counters and a bounded, measured cost of `push` on the RT side; the command channel saturates by rejecting, never blocking. | done (#3) |
 | **M2** | Hello HMI | A browser shows `/api/v1/status` with data from the RT simulator, and the response validates against OpenAPI; on host and under QEMU. | done (#4-#7) |
 | **M3** | Applicable profiles | The three profiles load, validate and apply (affinity, `nice`, limits); systemd units verified with `systemd-analyze verify` in CI. | done (#9) |
-| **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers come at M7. | done (#10) |
+| **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers would come from E7.4, an open validation for whoever has a board. | done (#10) |
 | **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | next |
-| **M6** | Secure | Auth, limits, hardening and (if D8 requires it) TLS; fuzzing of the request and configuration parsers with no open findings. | |
-| **M7** | RT validated on hardware | For each profile: maximum RT latency with the web under load ≤ the defined deadline, and delta against the baseline ≤ the agreed threshold, over a run of hours (§7.4). **Gate: hardware.** | blocked: no board ([ADR-0006](adr/0006-scope-without-target-hardware.md)); procedure and what covers the gap in [`hardware-validation.md`](hardware-validation.md) |
+| **M6** | Secure | Auth, limits and hardening; the deployment behind a TLS-terminating proxy documented and its loopback-by-default behaviour tested (D8, closed); fuzzing of the request and configuration parsers with no open findings. | |
+| **M7** | Release 1.0.0 | Interfaces versioned and frozen (HTTP API and OpenAPI, WebSocket protocol, configuration schema, bridge contract) and a test that their versions agree; installable artifacts per architecture built and tested in CI; changelog and third-party licence inventory; **the limits written** (what was not tested on a board) in the README, the release notes and [`hardware-validation.md`](hardware-validation.md); the `v1.0.0` tag with its release. Needs no hardware ([ADR-0006](adr/0006-scope-without-target-hardware.md)). | |
 
-Suggested releases: `0.1.0` after M2, `0.2.0` after M5, `1.0.0` only after M7. M7 waits for hardware, so every release until then is `0.x` and claims no real-time coexistence (what a release may and may not say is in [`hardware-validation.md`](hardware-validation.md)).
+Suggested releases: `0.1.0` after M2, `0.2.0` after M5, `1.0.0` is M7. No release claims real-time coexistence as measured, `1.0.0` included: what a release may and may not say is in [`hardware-validation.md`](hardware-validation.md).
 
 ### Milestone branches and PRs
 
@@ -134,7 +134,7 @@ Two levels: a **milestone** (one branch, one PR) and its **commits** (one per wo
   "Automatically delete head branches" does it) and start the next one from `main`.
 - **Every epic is part of a milestone's branch**: where an epic spans two milestones (E3, E7)
   its items are in the two. There are no intermediate PRs, branches or "draft" states to keep.
-- **Work outside any milestone** (E9, fixes, documentation) goes to `main` the same way: a
+- **Work outside any milestone** (fixes, documentation) goes to `main` the same way: a
   short-lived branch, one PR, merged, deleted.
 - CI runs on pull requests and on pushes to `main` (see E0.3), once per branch: a newer
   commit cancels the run of the one before it.
@@ -148,11 +148,11 @@ Two levels: a **milestone** (one branch, one PR) and its **commits** (one per wo
 | M4 | `milestone/m4-server-decided` | E5.1-E5.5, E7.1-E7.3 |
 | M5 | `milestone/m5-live-telemetry` | E4.1-E4.5 |
 | M6 | `milestone/m6-secure` | E6.1-E6.5 |
-| M7 | `milestone/m7-rt-validated` | E7.4 |
+| M7 | `milestone/m7-release` | E9.1-E9.4 |
 
-That is 8 milestone PRs to reach M7. The 46 work items stay visible as commits. E7.1-E7.3
+That is 8 milestone PRs to reach M7. The 50 work items stay visible as commits. E7.1-E7.3
 sit in M4 because the server ADR needs their indicative numbers; they only depend on E1.5.
-E9 belongs to no milestone.
+E9 is the content of M7. E7.4 belongs to none: it is an open validation, not part of the plan to close.
 
 Milestone PR description:
 
@@ -260,14 +260,14 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E6.4 | Audit of commands sent to the RT side: **non-blocking** logging (it never holds a thread that serves the RT side) with rotation. | A full audit queue does not slow commands down. |
 | E6.5 | Fuzzing (libFuzzer + ASan/UBSan) of the request, config and WS-message parsers. | Seed corpus under `tests/`. |
 
-### E7. RT validation (M4, M7)
+### E7. RT validation (M4; E7.4 open)
 
 | Item | Content |
 |---|---|
 | E7.1 | `tests/rt/`: parametrised `cyclictest` scripts (duration, CPUs, deadline), CSV/JSON output and an **evaluator**, with unit tests, that decides pass/fail against a threshold (§7.4). |
 | E7.2 | Load generator: `wrk`/`hey` + an own WebSocket client + a `stress-ng` profile. |
 | E7.3 | Dry run of the harness on a Linux host with an RT kernel or a VM. It debugs the scripts; it **validates nothing** about the product. |
-| E7.4 | Per-profile run on **real hardware** (hours), with results summarised in `docs/benchmarks/<hardware>.md` (raw data stays out of git, see `.gitignore`). **Gate: hardware (D6). Not scheduled: there is no board ([ADR-0006](adr/0006-scope-without-target-hardware.md)); the procedure for the day is in [`hardware-validation.md`](hardware-validation.md).** |
+| E7.4 | Per-profile run on **real hardware** (hours), with results summarised in `docs/benchmarks/<hardware>.md` (raw data stays out of git, see `.gitignore`). **An open validation, not a gate and not a milestone**: whoever has a board runs it with the procedure of [`hardware-validation.md`](hardware-validation.md); its result is a document and, if it changes anything, a `1.x` release. The project closes without it and the limit is written ([ADR-0006](adr/0006-scope-without-target-hardware.md)). |
 
 ### E8. Front end
 
@@ -278,12 +278,17 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 | E8.3 | Status and configuration views, with light tests. |
 | E8.4 | Precompression, and the decision to embed the front end in the binary or serve it from the filesystem. |
 
-### E9. BSP packaging (proposed, not in the original document)
+### E9. Packaging and release (M7)
 
-Reduced to what a host can test ([ADR-0006](adr/0006-scope-without-target-hardware.md)):
-`cmake --install` rules, a tarball or `.deb` per architecture (armv7 and aarch64), versioning, and a
-third-party licence inventory (relevant because of D1). A Yocto recipe or a Buildroot package, and the
-size in the image, are detailed once D9 is known.
+What a host can test ([ADR-0006](adr/0006-scope-without-target-hardware.md)). A Yocto recipe or a
+Buildroot package is the integrator's (D9).
+
+| Item | Content | Tests / edge cases |
+|---|---|---|
+| E9.1 | `cmake --install` rules and CPack: a tarball and a `.deb` per architecture (armv7, aarch64), with the units and the example configuration of `deploy/`. | Installed into a staging directory and run from there (`webhmid --version`, `--print-config`, under `qemu-user` for ARM); the package lists what it installs and nothing else. |
+| E9.2 | One source of the version (the CMake project version) in the binary, `/api/v1/version`, the OpenAPI document, the WebSocket protocol, the configuration schema and the bridge contract; `CHANGELOG`; the freeze of the interfaces. | A test that the versions agree; a change to an interface without a version bump fails. |
+| E9.3 | Third-party licence inventory (relevant because of D1): each dependency, its version and licence, shipped in the packages. | A check in CI that every dependency that is fetched is in it; Mongoose is not in the packages. |
+| E9.4 | The release: a workflow on a `v*` tag builds the packages, their checksums and the GitHub release, with notes that state the limits (what was not tested on a board). | The workflow is exercised by hand (`workflow_dispatch`) without publishing before it is used for real. |
 
 ## 6. What to reuse from other repos
 
@@ -339,6 +344,6 @@ English, it was not modified, except for the repository name in §13 (which also
 | Risk | Mitigation |
 |---|---|
 | Bridge correctness on ARM (weak memory ordering) | Atomics with explicit semantics, TSan in CI, long stress on armv7 under QEMU (caveat: QEMU does not reproduce real reordering; it does not replace a test on the SoC). |
-| All the project's value is demonstrated at M7 and depends on hardware | Harness ready and debugged earlier (E7.1-E7.3); an RT simulator that reproduces the rules of §4.2. **There is no board: the risk is not mitigated but made visible. M7 is blocked, no release claims real-time coexistence, and what covers each risk meanwhile, and what does not, is in [`hardware-validation.md`](hardware-validation.md) ([ADR-0006](adr/0006-scope-without-target-hardware.md)).** |
+| The project's central property (the web side does not disturb a real-time deadline) is only demonstrated on hardware, and there may never be a board | Harness ready and debugged earlier (E7.1-E7.3); an RT simulator that reproduces the rules of §4.2; the procedure for whoever has a board (E7.4, open). **The risk is not mitigated but written down:** `1.0.0` is released without it, with the limit in the README, the release notes and [`hardware-validation.md`](hardware-validation.md) ([ADR-0006](adr/0006-scope-without-target-hardware.md)). |
 | Changing the HTTP server late | `IHttpServer` + `FakeHttpServer` from E2.1; WS check in E5.1. |
 | Dependencies downloaded at build time (network) | Pinned by tag + verified commit, with an offline mirror as in `mirrortest`. |
