@@ -381,8 +381,16 @@ TEST(DaemonProcess, ShowsWhatTheRtProcessDoesAndFollowsItsRestarts) {
         const std::uint64_t cycles = first["status"]["cycle_count"].get<std::uint64_t>();
         EXPECT_GT(first["telemetry"]["capacity"].get<int>(), 0);
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        const json later = json::parse(http_exchange(port, "GET", "/api/v1/status").body);
+        // Until it has advanced, not for a time that is enough on one machine and not on a
+        // loaded one or under an emulator.
+        json later;
+        for (int i = 0; i < 500; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            later = json::parse(http_exchange(port, "GET", "/api/v1/status").body);
+            if (later["status"]["cycle_count"].get<std::uint64_t>() > cycles) {
+                break;
+            }
+        }
         EXPECT_GT(later["status"]["cycle_count"].get<std::uint64_t>(), cycles)
             << "the RT process is running and the API shows it advance";
 

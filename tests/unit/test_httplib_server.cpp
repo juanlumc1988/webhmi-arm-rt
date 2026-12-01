@@ -611,7 +611,14 @@ TEST_F(HttplibServerTest, StoppingWaitsForARequestInProgress) {
     std::atomic<int> status{0};
     std::thread client(
         [&] { status = http_exchange(port(), "GET", "/work", "", "", 5000).status; });
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // let the request in
+    // Stop only once the handler has been entered: a pause long enough "to let the request in"
+    // is not long enough on a loaded machine or under an emulator, and the test would then
+    // be about a request that never arrived.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (max_in_flight_.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_GE(max_in_flight_.load(), 1) << "the request never reached the handler";
     server_.stop();
     client.join();
     EXPECT_EQ(status.load(), 200) << "a request that was being served is finished, not cut off";
