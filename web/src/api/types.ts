@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+// real-time workloads.
+
 // The types of the API, by hand. docs/api/openapi.json is the contract; what the
 // front end needs of it is small, and parse.ts refuses at the boundary anything that
 // is not what these say, so the types are a promise that is kept.

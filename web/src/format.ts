@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+// real-time workloads.
+
 // How numbers are shown. English, with a grouping of thousands: the interface is for
 // people at a panel, and a counter of nine digits has to be readable.
 
