@@ -65,6 +65,17 @@ jobs:
           cmake --build build-no-server -j
           ctest --test-dir build-no-server --output-on-failure
 
+      # The opt-in adapter of the server spike (docs/adr/0005): fetched from GitHub like the other
+      # dependencies, built to be measured and never to be shipped (GPLv2 or commercial). The
+      # contract that every adapter meets runs against it here, so it does not rot.
+      - name: With the Mongoose adapter
+        if: matrix.compiler == 'gcc' && matrix.build_type == 'Debug'
+        run: |
+          cmake -S . -B build-mongoose -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+                -DWEBHMI_WERROR=ON -DWEBHMI_WITH_MONGOOSE=ON
+          cmake --build build-mongoose -j
+          ctest --test-dir build-mongoose --output-on-failure
+
   # clang-format, clang-tidy and cppcheck, through the same script a developer
   # runs. The tool versions are those of the pinned runner (Ubuntu 24.04:
   # LLVM 18, cppcheck 2.13); another version can report different findings.

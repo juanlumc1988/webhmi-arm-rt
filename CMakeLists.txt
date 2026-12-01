@@ -8,6 +8,11 @@ project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
 option(WEBHMI_BUILD_TESTS  "Build the unit tests" ON)
 option(WEBHMI_BUILD_SERVER "Build the HTTP server and the daemon" ON)
 option(WEBHMI_WERROR      "Treat warnings as errors" OFF)
+# The Mongoose adapter of the server spike (E5.3, docs/adr/0005). Off by default and never part of
+# the product's build: Mongoose is GPL-2.0-only or commercial, which is not compatible with
+# distributing this project's binaries under Apache-2.0 (D1). Fetched at configure time, pinned by
+# tag and commit, never vendored.
+option(WEBHMI_WITH_MONGOOSE "Build the Mongoose adapter, to compare it (GPLv2 or commercial)" OFF)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
@@ -173,6 +178,28 @@ if(WEBHMI_BUILD_SERVER)
     target_link_libraries(webhmi-bench-httplib
         PRIVATE webhmi_bench_app webhmi::http_httplib Threads::Threads)
     webhmi_configure(webhmi-bench-httplib 17)
+
+    if(WEBHMI_WITH_MONGOOSE)
+        # Mongoose is one C file. It is built as the project's own targets are not: without our
+        # warnings (they are not ours to fix), and with the definitions its structures depend on
+        # shared with whoever includes the header, so that both sides see the same layout.
+        enable_language(C)
+        add_library(webhmi_mongoose STATIC "${mongoose_SOURCE_DIR}/mongoose.c")
+        target_include_directories(webhmi_mongoose SYSTEM PUBLIC "${mongoose_SOURCE_DIR}")
+        target_compile_definitions(webhmi_mongoose PUBLIC MG_ENABLE_LOG=0)
+        target_link_libraries(webhmi_mongoose PUBLIC Threads::Threads)
+
+        add_library(webhmi_http_mongoose STATIC src/http/mongoose_server.cpp)
+        add_library(webhmi::http_mongoose ALIAS webhmi_http_mongoose)
+        target_link_libraries(webhmi_http_mongoose PUBLIC webhmi::http PRIVATE webhmi_mongoose)
+        webhmi_configure(webhmi_http_mongoose 17)
+
+        add_executable(webhmi-bench-mongoose tools/server_bench/main.cpp)
+        target_compile_definitions(webhmi-bench-mongoose PRIVATE WEBHMI_BENCH_MONGOOSE)
+        target_link_libraries(webhmi-bench-mongoose
+            PRIVATE webhmi_bench_app webhmi::http_mongoose Threads::Threads)
+        webhmi_configure(webhmi-bench-mongoose 17)
+    endif()
 endif()
 
 if(WEBHMI_BUILD_TESTS)

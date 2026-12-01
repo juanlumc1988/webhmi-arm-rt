@@ -75,6 +75,7 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_daemon_options.cpp
         unit/test_daemon_process.cpp
         unit/test_httplib_server.cpp
+        unit/test_http_server_contract.cpp
         unit/test_httplib_websocket.cpp
         unit/test_middleware.cpp
         unit/test_server_bench.cpp
@@ -83,6 +84,15 @@ if(WEBHMI_BUILD_SERVER)
     target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon
         webhmi_bench_app httplib::httplib)
     add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim webhmi-bench-httplib webhmi-bench-baseline)
+    # The contract every adapter has to meet is run against the Mongoose one too when it is built.
+    if(WEBHMI_WITH_MONGOOSE)
+        target_sources(webhmi_unit_tests PRIVATE unit/test_mongoose_server.cpp)
+        target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_mongoose)
+        target_compile_definitions(webhmi_unit_tests PRIVATE WEBHMI_TEST_MONGOOSE=1)
+        add_dependencies(webhmi_unit_tests webhmi-bench-mongoose)
+        target_compile_definitions(webhmi_unit_tests PRIVATE
+            WEBHMI_BENCH_MONGOOSE_PATH="$<TARGET_FILE:webhmi-bench-mongoose>")
+    endif()
     string(REPLACE ";" "|" WEBHMI_EMULATOR_JOINED "${CMAKE_CROSSCOMPILING_EMULATOR}")
     target_compile_definitions(webhmi_unit_tests PRIVATE
         WEBHMI_DAEMON_PATH="$<TARGET_FILE:webhmid>"
