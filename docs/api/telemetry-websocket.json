@@ -1,0 +1,86 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "webhmi telemetry WebSocket",
+    "version": "1",
+    "description": "The messages of the telemetry WebSocket (GET /api/v1/telemetry, with an upgrade), version 1. It is in the form of the OpenAPI document of the HTTP API only so that the same checker reads both: OpenAPI describes no WebSocket. The prose is in telemetry-websocket.md. The tests hold the server to this document: a message it sends with a field that is not described here, or without one that is, fails them. A client, on the other hand, ignores the fields it does not know: adding a field to a message keeps the version, and changing the meaning of one, or removing it, is a new version."
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "Signal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "value", "seq", "ts_ns", "flags"],
+        "description": "The latest event of one signal in the interval.",
+        "properties": {
+          "id": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "The signal the RT side gave the event." },
+          "value": { "type": "integer", "description": "Raw, as the RT side produced it: what it means and its scale are defined per signal." },
+          "seq": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "The RT side's count of events produced, those it dropped included: a jump between two frames is events that did not reach the web side." },
+          "ts_ns": { "type": "integer", "minimum": 0, "description": "When the RT side produced the event, in nanoseconds of its monotonic clock." },
+          "flags": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Bits the RT side attaches to the event; their meaning is the application's." }
+        },
+        "example": { "id": 1, "value": -5, "seq": 40, "ts_ns": 98700, "flags": 0 }
+      },
+      "TelemetryFrame": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["v", "type", "seq", "ts_ns", "rt_dropped", "coalesced", "signals"],
+        "description": "Server to client. One for each interval of 1/rate_hz in which the RT side produced something; none in an interval in which it did not. What a client that keeps up gets is every frame; one that does not gets the latest of those it could not take, and sees the jump in seq.",
+        "properties": {
+          "v": { "type": "integer", "enum": [1] },
+          "type": { "type": "string", "enum": ["telemetry"] },
+          "seq": { "type": "integer", "minimum": 1, "description": "Counts the frames the server built, from 1. A jump is frames this client did not receive." },
+          "ts_ns": { "type": "integer", "minimum": 0, "description": "The largest ts_ns of the signals: the time of the latest event, on the RT side's clock." },
+          "rt_dropped": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Events the RT side could not queue because the ring was full, in all, since it started. It wraps at 2^32." },
+          "coalesced": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Events this frame stands for beyond one for each signal: those of the interval that a later event of the same signal replaced." },
+          "signals": { "type": "array", "items": { "$ref": "#/components/schemas/Signal" }, "description": "In order of id, one for each signal that had an event in the interval." }
+        },
+        "example": {
+          "v": 1, "type": "telemetry", "seq": 12, "ts_ns": 98750, "rt_dropped": 0, "coalesced": 3,
+          "signals": [
+            { "id": 1, "value": -5, "seq": 40, "ts_ns": 98700, "flags": 0 },
+            { "id": 2, "value": 7, "seq": 41, "ts_ns": 98750, "flags": 4 }
+          ]
+        }
+      },
+      "ClientPing": {
+        "type": "object",
+        "required": ["v", "type"],
+        "description": "Client to server. The server answers with a pong that carries the same id. Fields that are not described here are ignored.",
+        "properties": {
+          "v": { "type": "integer", "enum": [1] },
+          "type": { "type": "string", "enum": ["ping"] },
+          "id": { "oneOf": [ { "type": "integer" }, { "type": "string", "maxLength": 64 } ], "description": "Optional: an integer, or a string of at most 64 characters, which the pong repeats, so that a client can match it to its ping and measure the round trip." }
+        },
+        "example": { "v": 1, "type": "ping", "id": "a1" }
+      },
+      "Pong": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["v", "type"],
+        "description": "Server to client, the answer to a ping.",
+        "properties": {
+          "v": { "type": "integer", "enum": [1] },
+          "type": { "type": "string", "enum": ["pong"] },
+          "id": { "oneOf": [ { "type": "integer" }, { "type": "string", "maxLength": 64 } ], "description": "The id of the ping, if it had one." }
+        },
+        "example": { "v": 1, "type": "pong", "id": "a1" }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["v", "type", "code", "message"],
+        "description": "Server to client: a message of the client's that the server will not take. After bad_json, bad_message and unsupported_version it closes the connection (1007, 1008, 1008); after unknown_type the connection stays.",
+        "properties": {
+          "v": { "type": "integer", "enum": [1] },
+          "type": { "type": "string", "enum": ["error"] },
+          "code": { "type": "string", "enum": ["bad_json", "bad_message", "unsupported_version", "unknown_type"] },
+          "message": { "type": "string", "description": "For a person: not to be parsed." },
+          "supported": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 1, "description": "With unsupported_version: the versions the server speaks." }
+        },
+        "example": { "v": 1, "type": "error", "code": "unsupported_version", "message": "this server speaks version 1", "supported": [1] }
+      }
+    }
+  }
+}

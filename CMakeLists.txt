@@ -94,10 +94,13 @@ webhmi_configure(webhmi_http 17)
 # WEBHMI_BUILD_SERVER says.
 add_library(webhmi_telemetry STATIC
     src/telemetry/frame.cpp
+    src/telemetry/protocol.cpp
     src/telemetry/pump.cpp)
 add_library(webhmi::telemetry ALIAS webhmi_telemetry)
 target_include_directories(webhmi_telemetry PUBLIC include)
-target_link_libraries(webhmi_telemetry PUBLIC webhmi::bridge webhmi::http Threads::Threads)
+target_link_libraries(webhmi_telemetry
+    PUBLIC  webhmi::bridge webhmi::http Threads::Threads
+    PRIVATE nlohmann_json::nlohmann_json)
 webhmi_configure(webhmi_telemetry 17)
 
 # The configuration and the resource profiles: a pure library, nothing in it opens
