@@ -75,10 +75,12 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_daemon_options.cpp
         unit/test_daemon_process.cpp
         unit/test_httplib_server.cpp
+        unit/test_httplib_websocket.cpp
         unit/test_middleware.cpp
         unit/test_shm_bridge_reader.cpp
         unit/test_static_end_to_end.cpp)
-    target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon)
+    target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon
+        httplib::httplib)
     add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim)
     string(REPLACE ";" "|" WEBHMI_EMULATOR_JOINED "${CMAKE_CROSSCOMPILING_EMULATOR}")
     target_compile_definitions(webhmi_unit_tests PRIVATE
