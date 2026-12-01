@@ -137,8 +137,7 @@ using Adapters = ::testing::Types<http::HttplibServer
 // Names the instantiations after the adapter ("HttpServerContract/Httplib.X") and not by index.
 // It is also the third argument that clang's -Wpedantic wants of the macro (the variadic one).
 struct AdapterName {
-    template <typename T>
-    static std::string GetName(int /*index*/) {
+    template <typename T> static std::string GetName(int /*index*/) {
         if constexpr (std::is_same_v<T, http::HttplibServer>) {
             return "Httplib";
         }
