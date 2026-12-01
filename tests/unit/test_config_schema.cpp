@@ -161,7 +161,7 @@ TEST_F(ConfigSchema, WhatOnlyTheProgramChecksIsWhatTheSchemaDocumentsAsSuch) {
         EXPECT_FALSE(load_config(text).ok()) << "the program does: " << text;
     }
     const std::string description = schema_["description"].get<std::string>();
-    for (const char* mentioned : {"WebSockets", "twice", "8 MiB", "region name"}) {
+    for (const char* mentioned : {"WebSockets", "twice", "stacks of the threads", "region name"}) {
         EXPECT_NE(description.find(mentioned), std::string::npos)
             << "the schema should say it does not check: " << mentioned;
     }

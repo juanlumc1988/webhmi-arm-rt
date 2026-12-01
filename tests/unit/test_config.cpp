@@ -369,15 +369,31 @@ TEST(ConfigRanges, ANumberTooBigForTheFieldIsNotANumberForIt) {
         << describe(r);
 }
 
-TEST(ConfigRanges, TheMemoryLimitIsNoneOrNotSmallerThanTheProcessNeeds) {
-    const std::uint64_t min = 8ULL * 1024 * 1024;
-    const std::uint64_t max = 64ULL * 1024 * 1024 * 1024;
+TEST(ConfigRanges, TheMemoryLimitIsNoneOrEnoughForTheStacksOfTheThreadsItAppliesTo) {
+    const std::uint64_t mib = 1024ULL * 1024;
+    const std::uint64_t max = 64ULL * 1024 * mib;
     EXPECT_TRUE(load_file(with("resources", "memory_limit_bytes", "0")).ok());
-    EXPECT_TRUE(load_file(with("resources", "memory_limit_bytes", std::to_string(min))).ok());
     EXPECT_TRUE(load_file(with("resources", "memory_limit_bytes", std::to_string(max))).ok());
-    for (const std::uint64_t bad : {std::uint64_t{1}, min - 1, max + 1}) {
-        EXPECT_FALSE(load_file(with("resources", "memory_limit_bytes", std::to_string(bad))).ok())
-            << bad;
+    EXPECT_FALSE(load_file(with("resources", "memory_limit_bytes", std::to_string(max + 1))).ok());
+    EXPECT_FALSE(load_file(with("resources", "memory_limit_bytes", "1")).ok());
+
+    // The floor is the stack of each serving thread, of the listening one and of the main one,
+    // 8 MiB each, and 8 MiB for the heap: (threads + 2) * 8 + 8.
+    for (const std::uint32_t threads : {1U, 2U, 4U, 16U}) {
+        const std::uint64_t floor = (std::uint64_t{threads} + 2) * 8 * mib + 8 * mib;
+        const std::string files   = R"("max_connections":64,"threads":)" + std::to_string(threads);
+        const auto file           = [&](std::uint64_t limit) {
+            return R"({"server":{)" + files + R"(},"resources":{"memory_limit_bytes":)" +
+                   std::to_string(limit) + "}}";
+        };
+        EXPECT_TRUE(load_file(file(floor)).ok()) << threads << " threads, at the floor";
+        const LoadResult below = load_file(file(floor - 1));
+        EXPECT_TRUE(has_problem_at(below, "resources.memory_limit_bytes"))
+            << threads << " threads, one byte below the floor";
+        EXPECT_NE(message_at(below, "resources.memory_limit_bytes").find(std::to_string(floor)),
+                  std::string::npos)
+            << "and the message says the floor: "
+            << message_at(below, "resources.memory_limit_bytes");
     }
 }
 
