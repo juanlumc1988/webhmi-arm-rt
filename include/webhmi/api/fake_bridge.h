@@ -8,9 +8,13 @@
 #ifndef WEBHMI_API_FAKE_BRIDGE_H
 #define WEBHMI_API_FAKE_BRIDGE_H
 
+#include <algorithm>
+#include <cstddef>
+#include <deque>
 #include <mutex>
 
 #include "webhmi/api/bridge_reader.h"
+#include "webhmi/bridge/contract.h"
 
 namespace webhmi {
 namespace api {
@@ -21,6 +25,33 @@ public:
         const std::lock_guard<std::mutex> lock(mutex_);
         ++reads_;
         return snapshot_;
+    }
+
+    // What the telemetry ring would hold: queued by a test, taken by drain_telemetry().
+    std::size_t drain_telemetry(bridge::TelemetryEvent* out, std::size_t max) override {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        ++drains_;
+        const std::size_t n = std::min(max, events_.size());
+        for (std::size_t i = 0; i < n; ++i) {
+            out[i] = events_.front();
+            events_.pop_front();
+        }
+        return n;
+    }
+
+    void push_event(const bridge::TelemetryEvent& event) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        events_.push_back(event);
+    }
+
+    std::size_t queued_events() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return events_.size();
+    }
+
+    int drains() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return drains_;
     }
 
     void set(const BridgeSnapshot& snapshot) {
@@ -37,7 +68,9 @@ public:
 private:
     mutable std::mutex mutex_;
     BridgeSnapshot snapshot_;
-    int reads_ = 0;
+    std::deque<bridge::TelemetryEvent> events_;
+    int reads_  = 0;
+    int drains_ = 0;
 };
 
 }  // namespace api

@@ -31,6 +31,8 @@
   },
   "telemetry": {
     "max_websockets": 16,
-    "rate_hz": 50
+    "rate_hz": 50,
+    "slow_client": "drop",
+    "slow_client_ms": 5000
   }
 }

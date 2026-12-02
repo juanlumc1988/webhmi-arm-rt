@@ -174,8 +174,9 @@ TEST(DeployUnits, TheRoomTheDaemonNeedsIsLeftAndNotMuchMoreThanThat) {
         EXPECT_LE(number(unit, "LimitNOFILE"), 4 * descriptors)
             << profile << ": a limit far above the need is no limit";
 
-        // The serving threads, the one that listens and the main one.
-        const std::uint64_t tasks = c.server.threads + 2;
+        // The serving threads, one for each WebSocket connection admitted (they hold a thread
+        // each), the one that listens, the telemetry pump and the main one.
+        const std::uint64_t tasks = c.server.threads + c.telemetry.max_websockets + 3;
         EXPECT_GE(number(unit, "TasksMax"), tasks) << profile << ": the daemon could not start";
         EXPECT_LE(number(unit, "TasksMax"), 4 * tasks) << profile;
 

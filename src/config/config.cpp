@@ -33,12 +33,14 @@ constexpr std::uint32_t kMaxBodyLimit = 16U * 1024U * 1024U;
 // counts the stack of every thread (kThreadStackBytes of address space each, which the daemon
 // sets for its threads itself) and not only the heap: measured on the daemon with stacks of 8 MiB,
 // 24 MiB makes it fail to create its threads and 32 MiB runs it, with two serving threads. So the
-// floor is the stacks of the serving threads, the listening one and the main one (which is
-// counted although the stack of the main thread is not data, as room), and room for the heap.
-constexpr std::uint64_t kHeapAllowance         = std::uint64_t{8} * 1024 * 1024;
-constexpr std::uint64_t kThreadsBesidesServing = 2;  // the one that listens, and the main one
-constexpr std::uint64_t kMaxMemoryLimit        = std::uint64_t{64} * 1024 * 1024 * 1024;
-constexpr std::size_t kMaxCpus                 = 1024;
+// floor is the stacks of the serving threads, one for each WebSocket connection admitted, the
+// listening one, the telemetry pump and the main one (which is counted although the stack of the
+// main thread is not data, as room), and room for the heap.
+constexpr std::uint64_t kHeapAllowance = std::uint64_t{8} * 1024 * 1024;
+constexpr std::uint64_t kThreadsBesidesServing =
+    3;  // the one that listens, the pump and the main one
+constexpr std::uint64_t kMaxMemoryLimit = std::uint64_t{64} * 1024 * 1024 * 1024;
+constexpr std::size_t kMaxCpus          = 1024;
 
 std::string join(const std::string& parent, const std::string& key) {
     return parent.empty() ? key : parent + "." + key;
@@ -145,10 +147,12 @@ private:
     bool usable_ = true;
 };
 
-constexpr SchedulerPolicy kSchedulers[] = {SchedulerPolicy::kOther, SchedulerPolicy::kBatch,
-                                           SchedulerPolicy::kIdle};
-constexpr LogLevel kLevels[]            = {LogLevel::kError, LogLevel::kWarn, LogLevel::kInfo,
-                                           LogLevel::kDebug};
+constexpr SchedulerPolicy kSchedulers[]    = {SchedulerPolicy::kOther, SchedulerPolicy::kBatch,
+                                              SchedulerPolicy::kIdle};
+constexpr LogLevel kLevels[]               = {LogLevel::kError, LogLevel::kWarn, LogLevel::kInfo,
+                                              LogLevel::kDebug};
+constexpr SlowClientPolicy kSlowPolicies[] = {SlowClientPolicy::kDrop,
+                                              SlowClientPolicy::kDisconnect};
 
 // The one in `all` whose name is `text`.
 template <typename Enum, std::size_t N>
@@ -168,6 +172,10 @@ bool parse_scheduler(const std::string& text, SchedulerPolicy* out) {
 
 bool parse_level(const std::string& text, LogLevel* out) {
     return parse_name(kLevels, text, out);
+}
+
+bool parse_slow_policy(const std::string& text, SlowClientPolicy* out) {
+    return parse_name(kSlowPolicies, text, out);
 }
 
 void read_server(const json& v, ServerSettings* s, std::vector<Diagnostic>* problems) {
@@ -245,6 +253,12 @@ Config read_config(const json& doc, const std::string& profile, std::vector<Diag
         ObjectReader r(*v, "telemetry", problems);
         r.read_number("rate_hz", &c.telemetry.rate_hz);
         r.read_number("max_websockets", &c.telemetry.max_websockets);
+        r.read_number("slow_client_ms", &c.telemetry.slow_client_ms);
+        std::string slow;
+        if (r.read_string("slow_client", &slow) &&
+            !parse_slow_policy(slow, &c.telemetry.slow_client)) {
+            problems->push_back({"telemetry.slow_client", "must be one of: drop, disconnect"});
+        }
         r.finish();
     }
     if (const json* v = top.member("resources")) {
@@ -310,6 +324,16 @@ const char* to_string(SchedulerPolicy policy) {
     return "other";
 }
 
+const char* to_string(SlowClientPolicy policy) {
+    switch (policy) {
+    case SlowClientPolicy::kDrop:
+        return "drop";
+    case SlowClientPolicy::kDisconnect:
+        return "disconnect";
+    }
+    return "drop";
+}
+
 const char* to_string(LogLevel level) {
     switch (level) {
     case LogLevel::kError:
@@ -361,6 +385,7 @@ std::vector<Diagnostic> validate(const Config& c) {
 
     check.range("telemetry.rate_hz", c.telemetry.rate_hz, 0, 1000);
     check.range("telemetry.max_websockets", c.telemetry.max_websockets, 0, 1024);
+    check.range("telemetry.slow_client_ms", c.telemetry.slow_client_ms, 100, 600000);
 
     if (c.resources.cpu_affinity.size() > kMaxCpus) {
         check.fail("resources.cpu_affinity", "has more than " + std::to_string(kMaxCpus) + " CPUs");
@@ -379,9 +404,10 @@ std::vector<Diagnostic> validate(const Config& c) {
     // real-time one, and a negative nice would.
     check.range("resources.nice", c.resources.nice, 0, 19);
     if (c.resources.memory_limit_bytes != 0) {
-        const std::uint64_t floor =
-            (std::uint64_t{c.server.threads} + kThreadsBesidesServing) * kThreadStackBytes +
-            kHeapAllowance;
+        const std::uint64_t floor = (std::uint64_t{c.server.threads} + c.telemetry.max_websockets +
+                                     kThreadsBesidesServing) *
+                                        kThreadStackBytes +
+                                    kHeapAllowance;
         check.range("resources.memory_limit_bytes", c.resources.memory_limit_bytes, floor,
                     kMaxMemoryLimit);
     }
@@ -486,7 +512,9 @@ std::string to_json(const Config& c) {
     doc["frontend"]  = {{"static_dir", c.frontend.static_dir}};
     doc["auth"]      = {{"mode", c.auth.mode}};
     doc["telemetry"] = {{"rate_hz", c.telemetry.rate_hz},
-                        {"max_websockets", c.telemetry.max_websockets}};
+                        {"max_websockets", c.telemetry.max_websockets},
+                        {"slow_client", to_string(c.telemetry.slow_client)},
+                        {"slow_client_ms", c.telemetry.slow_client_ms}};
     doc["resources"] = {{"cpu_affinity", c.resources.cpu_affinity},
                         {"scheduler", to_string(c.resources.scheduler)},
                         {"nice", c.resources.nice},

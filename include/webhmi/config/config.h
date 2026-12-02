@@ -48,7 +48,9 @@ namespace config {
 // on what a mistake (the wrong file) can make the daemon read.
 constexpr std::size_t kMaxConfigBytes = std::size_t{64} * 1024;
 
-// The stack of each thread the daemon creates. A limit on the memory of the process counts
+// The stack of each thread the daemon creates: the serving ones, one for each WebSocket
+// connection that may be open (they hold a thread each), the listening one, the telemetry
+// pump and the main one. A limit on the memory of the process counts
 // them (the data limit is on address space, and a stack is address space), so the floor of
 // that limit is made of them, and so the daemon sets this size for its threads itself
 // (platform::IOsResources::set_thread_stack) before it creates one, and does not take the
@@ -69,7 +71,13 @@ enum class SchedulerPolicy {
 
 enum class LogLevel { kError, kWarn, kInfo, kDebug };
 
+// What the telemetry does with a client that cannot take its frames (docs/adr/0007): kDrop replaces
+// its frames by newer ones, and counts them, for as long as it is slow; kDisconnect also closes its
+// connection once it has been unable to take frames for telemetry.slow_client_ms.
+enum class SlowClientPolicy { kDrop, kDisconnect };
+
 const char* to_string(SchedulerPolicy policy);
+const char* to_string(SlowClientPolicy policy);
 const char* to_string(LogLevel level);
 
 struct ServerSettings {
@@ -98,7 +106,10 @@ struct AuthSettings {
 
 struct TelemetrySettings {
     std::uint32_t rate_hz        = 0;  // 0: no telemetry is pushed
-    std::uint32_t max_websockets = 0;
+    std::uint32_t max_websockets = 0;  // 0: no WebSocket is served
+
+    SlowClientPolicy slow_client = SlowClientPolicy::kDrop;
+    std::uint32_t slow_client_ms = 5000;  // how long a client may be unable to take frames
 };
 
 struct ResourceSettings {

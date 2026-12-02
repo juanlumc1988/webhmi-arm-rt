@@ -23,6 +23,7 @@
 #ifndef WEBHMI_API_SHM_BRIDGE_READER_H
 #define WEBHMI_API_SHM_BRIDGE_READER_H
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -50,6 +51,7 @@ public:
     explicit ShmBridgeReader(Options options, Clock clock = Clock());
 
     BridgeSnapshot read() override;
+    std::size_t drain_telemetry(bridge::TelemetryEvent* out, std::size_t max) override;
 
 private:
     BridgeSnapshot read_locked(std::uint64_t now_ns);

@@ -55,7 +55,7 @@ may really use (`MemoryMax=`), the number of threads (`TasksMax=`), and the sand
 | `CPUWeight=` (default 100) | 100 | 50 | 10 |
 | `CPUQuota=` | none | 100% | 25% |
 | `MemoryMax=` | 64M | 48M | 32M |
-| `TasksMax=` (the daemon uses threads + 2) | 16 (6) | 12 (4) | 8 (3) |
+| `TasksMax=` (the daemon uses at most threads + WebSockets + 3) | 32 (23) | 16 (9) | 8 (5) |
 | `LimitNOFILE=` (the daemon needs connections + 64) | 256 (128) | 128 (80) | 96 (68) |
 
 The figures are where to start. They were not measured under real-time load: on an x86_64 host the

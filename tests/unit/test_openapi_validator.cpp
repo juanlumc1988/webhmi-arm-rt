@@ -188,3 +188,28 @@ TEST(OpenApiValidator, ResolvesPointersIntoTheDocument) {
     EXPECT_TRUE(v.resolve("#/components/schemas/Nope").is_null());
     EXPECT_TRUE(v.resolve("not-a-pointer").is_null());
 }
+
+TEST(OpenApiValidator, OneOfTakesExactlyOneOfTheSchemas) {
+    const char* schema = R"({"oneOf":[{"type":"string","maxLength":3},{"type":"integer"}]})";
+    EXPECT_TRUE(check(schema, R"("abc")").empty());
+    EXPECT_TRUE(check(schema, "7").empty());
+    EXPECT_FALSE(check(schema, R"("abcd")").empty()) << "a string, but not one of the short ones";
+    EXPECT_FALSE(check(schema, "1.5").empty()) << "neither";
+    EXPECT_FALSE(check(schema, "null").empty());
+    // Two that both match are not "one of".
+    EXPECT_FALSE(check(R"({"oneOf":[{"type":"integer"},{"type":"number"}]})", "3").empty());
+    // Inside an object, under a name, and the problem says where.
+    const auto issues = check(
+        R"({"type":"object","properties":{"id":{"oneOf":[{"type":"string"},{"type":"integer"}]}}})",
+        R"({"id":true})");
+    ASSERT_EQ(issues.size(), 1U);
+    EXPECT_NE(issues[0].find("$.id"), std::string::npos) << issues[0];
+}
+
+TEST(OpenApiValidator, OneOfNeedsNoTypeButItsAlternativesDo) {
+    EXPECT_TRUE(with().unsupported(Json::parse(R"({"oneOf":[{"type":"string"}]})")).empty());
+    EXPECT_FALSE(with().unsupported(Json::parse(R"({"oneOf":[{"properties":{}}]})")).empty())
+        << "an alternative with no type would be checked against nothing";
+    EXPECT_FALSE(with().unsupported(Json::parse(R"({"oneOf":[]})")).empty());
+    EXPECT_FALSE(with().unsupported(Json::parse(R"({"oneOf":"string"})")).empty());
+}

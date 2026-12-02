@@ -29,7 +29,7 @@ export const spec: OpenApi = JSON.parse(
 // it reads; this is the same list the C++ contract test's validator understands.
 const ALLOWED = new Set([
   'type', 'nullable', 'properties', 'required', 'additionalProperties', 'items', 'enum',
-  'minimum', 'maximum', 'minItems', 'maxItems', 'minLength', 'maxLength', '$ref',
+  'minimum', 'maximum', 'minItems', 'maxItems', 'minLength', 'maxLength', '$ref', 'oneOf',
   'description', 'title', 'example', 'default', 'format', 'readOnly', 'deprecated',
 ]);
 
@@ -48,6 +48,8 @@ export function unsupportedKeywords(schema: unknown, where = '$'): string[] {
       }
     } else if (key === 'items' || key === 'additionalProperties') {
       found.push(...unsupportedKeywords(value, `${where}[${key}]`));
+    } else if (key === 'oneOf' && Array.isArray(value)) {
+      value.forEach((sub, i) => found.push(...unsupportedKeywords(sub, `${where}.oneOf[${i}]`)));
     }
   }
   return found;
@@ -74,4 +76,22 @@ export function schemaNameOf(response: unknown): string {
     throw new Error(`no schema in ${JSON.stringify(response)}`);
   }
   return ref[1];
+}
+
+// ---- the messages of the telemetry WebSocket (docs/api/telemetry-websocket.json), the same way
+
+interface TelemetryDocument {
+  components: { schemas: Record<string, { example?: unknown }> };
+}
+
+export const telemetryDocument: TelemetryDocument = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'docs', 'api', 'telemetry-websocket.json'), 'utf8'),
+);
+
+const telemetryAjv = new Ajv({ strict: false, allErrors: true, validateFormats: false });
+telemetryAjv.addSchema({ $id: 'telemetry', components: telemetryDocument.components });
+
+/** A validator for the schema `#/components/schemas/<name>` of the telemetry document. */
+export function telemetrySchema(name: string): ValidateFunction {
+  return telemetryAjv.compile({ $ref: `telemetry#/components/schemas/${name}` });
 }

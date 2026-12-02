@@ -82,10 +82,27 @@ add_library(webhmi_http STATIC
     src/http/middleware.cpp
     src/http/auth.cpp
     src/http/limits.cpp
-    src/http/audit.cpp)
+    src/http/audit.cpp
+    src/http/ws_support.cpp)
 add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
 webhmi_configure(webhmi_http 17)
+
+# The telemetry of the web side (E4, docs/adr/0007): the pump that takes the RT side's events off the
+# ring and the messages the clients get. It sees the bridge reader as an interface and the
+# WebSocket layer as a sink, so nothing of the HTTP library is in it and it is built whatever
+# WEBHMI_BUILD_SERVER says.
+add_library(webhmi_telemetry STATIC
+    src/telemetry/frame.cpp
+    src/telemetry/hub.cpp
+    src/telemetry/protocol.cpp
+    src/telemetry/pump.cpp)
+add_library(webhmi::telemetry ALIAS webhmi_telemetry)
+target_include_directories(webhmi_telemetry PUBLIC include)
+target_link_libraries(webhmi_telemetry
+    PUBLIC  webhmi::bridge webhmi::http Threads::Threads
+    PRIVATE nlohmann_json::nlohmann_json)
+webhmi_configure(webhmi_telemetry 17)
 
 # The configuration and the resource profiles: a pure library, nothing in it opens
 # a file or touches the process. JSON is included only from its sources.
@@ -154,7 +171,7 @@ if(WEBHMI_BUILD_SERVER)
 
     # The adapter for cpp-httplib. The library is only included from this
     # target's one source file, so the rest of the project never compiles it.
-    add_library(webhmi_http_httplib STATIC src/http/httplib_server.cpp)
+    add_library(webhmi_http_httplib STATIC src/http/httplib/httplib_server.cpp)
     add_library(webhmi::http_httplib ALIAS webhmi_http_httplib)
     target_link_libraries(webhmi_http_httplib PUBLIC webhmi::http PRIVATE httplib::httplib)
     webhmi_configure(webhmi_http_httplib 17)
@@ -167,7 +184,7 @@ if(WEBHMI_BUILD_SERVER)
     add_library(webhmi::daemon ALIAS webhmi_daemon)
     target_link_libraries(webhmi_daemon
         PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge webhmi::config
-                webhmi::platform)
+                webhmi::platform webhmi::telemetry)
     webhmi_configure(webhmi_daemon 17)
 
     add_executable(webhmid src/daemon/main.cpp)

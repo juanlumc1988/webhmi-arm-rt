@@ -375,9 +375,10 @@ public:
 }  // namespace
 
 TEST(DaemonResources, AreAppliedInTheOrderOfTheContractAndBeforeTheServerExists) {
-    config::Config options = local_config();  // the shared profile: 2 threads, 16 connections
-    options.resources.cpu_affinity       = {2, 3};
-    options.resources.memory_limit_bytes = std::uint64_t{64} * 1024 * 1024;
+    config::Config options         = local_config();  // the shared profile: 2 threads, 4 WebSockets
+    options.resources.cpu_affinity = {2, 3};
+    // Above the floor of that profile: (2 + 4 + 3) * 8 + 8 = 80 MiB.
+    options.resources.memory_limit_bytes = std::uint64_t{96} * 1024 * 1024;
     options.resources.scheduler          = config::SchedulerPolicy::kBatch;
     options.resources.nice               = 12;
 
@@ -392,8 +393,8 @@ TEST(DaemonResources, AreAppliedInTheOrderOfTheContractAndBeforeTheServerExists)
     ASSERT_TRUE(daemon.start(options, &error)) << error;
 
     const std::vector<std::string> expected = {
-        "set_limit(open_files,80)", "set_limit(data,67108864)", "set_thread_stack(8388608)",
-        "set_cpu_affinity(2,3)",    "set_scheduler(batch)",     "set_nice(12)"};
+        "set_limit(open_files,80)", "set_limit(data,100663296)", "set_thread_stack(8388608)",
+        "set_cpu_affinity(2,3)",    "set_scheduler(batch)",      "set_nice(12)"};
     EXPECT_EQ(os.inner.calls(), expected);
     EXPECT_EQ(os.calls_while_serving, 0)
         << "the threads of the server inherit what is applied, so it comes before them";

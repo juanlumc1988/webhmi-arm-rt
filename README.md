@@ -3,8 +3,11 @@ Embedded web HMI for ARM Linux devices, served by a lightweight C++ server that 
 
 **Status: early.** The web side runs end to end against a simulated real-time process: a
 browser shows the real-time side's status, served by a C++ daemon that reads it through
-shared memory. There is no target hardware chosen yet, so nothing here has been measured on
-a board.
+shared memory. There is no target hardware, and the project is planned to close at `1.0.0` without
+one: the property it is named for (the web side not disturbing a real-time deadline) is **designed
+for and not measured on any board**, and no release claims it as measured. What was tested, what was not,
+and the procedure for whoever has a board, are in [`docs/hardware-validation.md`](docs/hardware-validation.md)
+([ADR-0006](docs/adr/0006-scope-without-target-hardware.md)).
 
 - [`docs/initial-scope.md`](docs/initial-scope.md): original context and scope (architecture, resource profiles, RT-coexistence requirements, test strategy).
 - [`docs/roadmap.md`](docs/roadmap.md): epics, milestones, open decisions, and how work is split into pull requests and milestone branches.
@@ -31,8 +34,15 @@ a board.
   [`docs/api/openapi.json`](docs/api/openapi.json). A test holds the server to
   that document from both sides: every response it can give validates against
   it, and nothing is served that it does not describe.
+- **The telemetry** (`/api/v1/telemetry`, a WebSocket): what the real-time side produces, pushed to up
+  to `telemetry.max_websockets` clients at most `telemetry.rate_hz` times a second, the latest value of
+  each signal. A pump that is the one consumer of the shared-memory ring, a layer of WebSocket that
+  never lets a sender wait for a client (so a client that does not read costs one frame of memory and
+  nobody else's time), and a protocol with a version, described by
+  [`docs/api/telemetry-websocket.md`](docs/api/telemetry-websocket.md) and held to by the tests. The
+  design is [ADR-0007](docs/adr/0007-websocket-layer-and-telemetry-pump.md).
 - **The front end** (`web/`: Preact, Vite and TypeScript, within a budget of 50 KB
-  gzip, today 10 KB): status and system views, built into static files that
+  gzip, today 13 KB): status, telemetry and system views, built into static files that
   `webhmid` serves precompressed. Node is for building and testing it and is never
   on the device. See [`web/README.md`](web/README.md), which also describes the
   mock of the API for developing without the device, and
@@ -59,7 +69,7 @@ a board.
   measure the latency of a real-time thread with the web side not there and with it loaded
   (`cyclictest`, `wrk`, WebSocket clients, `stress-ng`), and the evaluator that decides whether the
   deadline was kept. Its dry run on a host, which validates nothing about the product, is in
-  [`docs/benchmarks/`](docs/benchmarks/host-dry-run.md); the real run is E7.4, on the hardware.
+  [`docs/benchmarks/`](docs/benchmarks/host-dry-run.md); the real run is E7.4, on the hardware: an open validation for whoever has a board, not a gate of the project.
 
 ## Trying it
 

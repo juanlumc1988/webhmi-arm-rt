@@ -23,6 +23,18 @@ daemon, `WEBHMI_API=http://board:8080 npm run dev`.
   updating`, `Waiting for the first status`, `Real-time side not found`, each with a
   symbol and words, never colour alone), how old the last status is, its values, and the
   telemetry queue. It asks once a second.
+* **Telemetry** (`#/telemetry`): the latest value of each signal the real-time side
+  produces, with a line of its last values, over the WebSocket of the daemon
+  ([`docs/api/telemetry-websocket.md`](../docs/api/telemetry-websocket.md)). It says which
+  of `Receiving`, `Paused` (nothing has arrived for a few seconds: the real-time side
+  stopped or produces nothing, and the last values stay, marked as not current), `Nothing
+  arrives`, `Connecting`, `Connection lost` (with the seconds to the next attempt) or
+  `Cannot follow the daemon` (the daemon refused what this page says: no more attempts) it
+  is, and counts what reached it, what it missed (the jump in the numbering of the frames)
+  and what the real-time side dropped. It comes back when the connection ends, with a delay
+  that doubles from a second to half a minute, and the whole of it after a "try again later";
+  it replaces a connection that does not answer its ping; it closes the connection while the
+  page is hidden; and it draws at most four times a second whatever the rate of the stream.
 * **System** (`#/system`): what is running (program, API and bridge versions).
 
 When the daemon itself does not answer, that is said apart from the state of the
@@ -52,6 +64,12 @@ else: its tests validate every response against that document, the same one the 
 held to by the C++ contract test, so the server, the mock and the front end cannot
 disagree without a test failing. `/__mock/*` is a convenience of the mock and not part of
 the API.
+
+It serves the telemetry WebSocket too (`/api/v1/telemetry`, with no library: as much of RFC
+6455 as the page needs): ten frames a second while the scenario is `ok`, none in the others
+(which is what a paused stream is), a pong for a ping. Its frames are validated against
+[`docs/api/telemetry-websocket.json`](../docs/api/telemetry-websocket.json), the document the
+daemon's are held to.
 
 ## Packaging
 

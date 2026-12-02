@@ -1,0 +1,13 @@
+---
+# The adapter of cpp-httplib, which calls into the library's own code. For the WebSocket endpoint
+# it calls Server::WebSocket(), and the static analyser follows the call and reports a leak inside
+# it: a std::unique_ptr (the matcher of the route) is put into a struct that goes into a
+# std::vector, which the analyser loses track of. It is not one (the vector owns it, and the tests of
+# this adapter run under AddressSanitizer with leak detection and do not leak), and a diagnostic
+# located in a header that is not ours cannot be suppressed from the place that is. Same reason as
+# tools/server_bench/probes/.clang-tidy.
+#
+# So this check, and no other, is off here, and only for this adapter: the rest of src/http keeps it.
+InheritParentConfig: true
+Checks: >
+  -clang-analyzer-cplusplus.NewDeleteLeaks

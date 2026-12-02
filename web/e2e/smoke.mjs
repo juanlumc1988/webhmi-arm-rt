@@ -23,7 +23,11 @@
 //   3. what the daemon answers to the page validates against docs/api/openapi.json;
 //   4. when the real-time process goes away it says so, and when it comes back, as a new
 //      process, the page follows it;
-//   5. the daemon stops cleanly on SIGTERM.
+//   5. the telemetry view shows the signals the simulator produces, changing, the frames that
+//      reach the page validate against docs/api/telemetry-websocket.json, and when the
+//      real-time process goes the page says the stream is paused (not that it is lost) and
+//      follows it when it comes back;
+//   6. the daemon stops cleanly on SIGTERM.
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -41,6 +45,7 @@ function parseArguments(argv) {
     rtSim: undefined,
     dist: path.join(here, '..', 'dist'),
     openapi: path.join(here, '..', '..', 'docs', 'api', 'openapi.json'),
+    telemetry: path.join(here, '..', '..', 'docs', 'api', 'telemetry-websocket.json'),
     // Under an emulator everything is slow: the budgets are for that.
     slow: 1,
   };
@@ -132,6 +137,7 @@ async function main() {
   const wait = (ms) => ms * options.slow;
   const region = `/webhmi-e2e-${process.pid}`;
 
+  const telemetryDoc = JSON.parse(fs.readFileSync(options.telemetry, 'utf8'));
   const spec = JSON.parse(fs.readFileSync(options.openapi, 'utf8'));
   const ajv = new Ajv({ strict: false, allErrors: true, validateFormats: false });
   ajv.addSchema({ $id: 'openapi', components: spec.components });
@@ -140,6 +146,8 @@ async function main() {
     version: ajv.compile({ $ref: 'openapi#/components/schemas/Version' }),
     health: ajv.compile({ $ref: 'openapi#/components/schemas/Health' }),
   };
+  ajv.addSchema({ $id: 'telemetry', components: telemetryDoc.components });
+  const validateFrame = ajv.compile({ $ref: 'telemetry#/components/schemas/TelemetryFrame' });
 
   const startSimulator = () =>
     new Program('the RT simulator', options.rtSim, ['--name', region, '--duration-ms', '300000', '--quiet']);
@@ -208,7 +216,47 @@ async function main() {
     const after = await cycleCount(page);
     check(true, `a new process is found again by the running daemon (cycle counter ${after})`);
 
-    console.log('5. stopping');
+    console.log('5. the telemetry');
+    await page.evaluate(() => { window.location.hash = '#/telemetry'; });
+    await page.waitForSelector('[data-condition="receiving"]', { timeout: wait(60_000) });
+    const cells = page.locator('table[aria-label="Signals"] tbody tr td.number');
+    check((await cells.count()) >= 1, `the signals of the simulator are in the table (${await cells.count()})`);
+    const before = await cells.first().innerText();
+    await sleep(wait(1500));
+    const afterValue = await cells.first().innerText();
+    check(before !== afterValue, `and their values change (${before}, then ${afterValue})`);
+
+    // What reaches a page is what the document says: a second connection, read from the page.
+    const frames = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const ws = new WebSocket(new URL('api/v1/telemetry', window.location.href).href.replace(/^http/, 'ws'));
+          const got = [];
+          ws.onmessage = (event) => {
+            got.push(JSON.parse(event.data));
+            if (got.length >= 5) {
+              ws.close();
+              resolve(got);
+            }
+          };
+          setTimeout(() => resolve(got), 20_000);
+        }),
+    );
+    check(frames.length >= 3, `frames reach the page (${frames.length})`);
+    const invalid = frames.filter((f) => !validateFrame(f));
+    check(invalid.length === 0, `and conform to docs/api/telemetry-websocket.json${invalid.length ? ` (${ajv.errorsText(validateFrame.errors)})` : ''}`);
+    check(frames.every((f, i) => i === 0 || f.seq > frames[i - 1].seq), 'in order, none twice');
+
+    const gone2 = await simulator.stop(wait(15_000));
+    check(gone2.code === 0, 'the simulator stops again');
+    await page.waitForSelector('[data-condition="paused"]', { timeout: wait(30_000) });
+    check(true, 'the page says the stream is paused, and not that the connection is lost');
+    check((await page.locator('table[aria-label="Signals"]').count()) === 1, 'with the last values still on the screen');
+    simulator = startSimulator();
+    await page.waitForSelector('[data-condition="receiving"]', { timeout: wait(90_000) });
+    check(true, 'and when the real-time process is back, on the same connection, it follows it');
+
+    console.log('6. stopping');
     check(consoleErrors.length === 0, `no error in the browser's console${consoleErrors.length ? `: ${consoleErrors.join(' | ')}` : ''}`);
     const stopped = await daemon.stop(wait(15_000));
     check(stopped.code === 0, `webhmid stops on SIGTERM with status 0 (${JSON.stringify(stopped)})`);

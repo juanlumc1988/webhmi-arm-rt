@@ -42,6 +42,7 @@
 #include "webhmi/api/bridge_reader.h"
 #include "webhmi/api/fake_bridge.h"
 #include "webhmi/api/routes.h"
+#include "webhmi/bridge/contract.h"
 #include "webhmi/http/router.h"
 #include "webhmi/http/types.h"
 
@@ -129,6 +130,10 @@ std::vector<std::pair<std::string, BridgeSnapshot>> every_state() {
 class ThrowingBridge final : public IBridgeReader {
 public:
     BridgeSnapshot read() override { throw std::runtime_error("shared memory exploded"); }
+    std::size_t drain_telemetry(webhmi::bridge::TelemetryEvent* /*out*/,
+                                std::size_t /*max*/) override {
+        return 0;
+    }
 };
 
 struct Operation {

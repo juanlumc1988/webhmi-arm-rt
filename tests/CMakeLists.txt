@@ -46,9 +46,13 @@ add_executable(webhmi_unit_tests
     unit/test_spsc_ring.cpp
     unit/test_static_loader.cpp
     unit/test_static_site.cpp
+    unit/test_telemetry_hub.cpp
+    unit/test_telemetry_pump.cpp
+    unit/test_telemetry_protocol.cpp
     unit/test_triple_buffer.cpp
-    unit/test_version.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::config webhmi::platform webhmi::rt_sim
+    unit/test_version.cpp
+    unit/test_ws_support.cpp)
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::telemetry webhmi::config webhmi::platform webhmi::rt_sim
     webhmi::rt_eval nlohmann_json::nlohmann_json GTest::gtest_main)
 # src/config: the strict reader and the merge are tested on their own, through
 # the private header they have.
@@ -81,15 +85,18 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_api_end_to_end.cpp
         unit/test_api_routes.cpp
         unit/test_daemon.cpp
+        unit/test_daemon_telemetry.cpp
         unit/test_daemon_options.cpp
         unit/test_daemon_process.cpp
         unit/test_httplib_server.cpp
+        unit/test_httplib_ws.cpp
         unit/test_http_server_contract.cpp
         capability/test_httplib_websocket.cpp
         unit/test_middleware.cpp
         unit/test_server_bench.cpp
         unit/test_shm_bridge_reader.cpp
-        unit/test_static_end_to_end.cpp)
+        unit/test_static_end_to_end.cpp
+        unit/test_ws_contract.cpp)
     target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon
         webhmi_bench_app httplib::httplib)
     add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim webhmi-bench-httplib webhmi-bench-baseline
@@ -144,6 +151,9 @@ set_tests_properties(rt_sim_cli_rejects_a_bad_region_name PROPERTIES
 # The command lines of the scripts of the RT validation (tests/rt): they run on a machine that has
 # none of the tools they drive.
 add_test(NAME rt_scripts_command_lines COMMAND bash "${PROJECT_SOURCE_DIR}/tests/rt/test-scripts.sh")
+
+# scripts/stress.sh, which runs the unit tests as a CI runner does, against a stand-in for them.
+add_test(NAME stress_script COMMAND bash "${PROJECT_SOURCE_DIR}/tests/test-stress.sh")
 
 add_test(NAME bench_transport_smoke COMMAND webhmi-bench-transport --ops 3000)
 set_tests_properties(bench_transport_smoke PROPERTIES

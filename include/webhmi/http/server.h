@@ -12,9 +12,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "webhmi/http/types.h"
+#include "webhmi/http/websocket.h"
 
 namespace webhmi {
 namespace http {
@@ -48,6 +50,27 @@ struct ServerConfig {
 
     // Larger request bodies are refused with 413 before they reach the dispatcher.
     std::uint64_t max_body_bytes = 64ULL * 1024ULL;
+
+    // ---- WebSocket, for a server that has an endpoint set with set_websocket() (docs/adr/0007)
+
+    // The connections of WebSocket admitted at once. A server whose connections hold a thread each
+    // (cpp-httplib) makes room for this many threads beyond `threads`, so that they do not take
+    // the ones that serve requests; they count in `max_connections` as any connection does. The
+    // upgrade after this many are open is answered 503, before the protocol is switched. 0: none,
+    // and start() refuses an endpoint.
+    std::uint32_t max_websockets = 0;
+
+    // The largest message a client may send; a larger one ends the connection (1009).
+    std::uint32_t ws_max_message_bytes = 4096;
+
+    // What may be queued for one connection at once, and the largest message queued: the memory a
+    // client that does not read can cost, at most.
+    std::uint32_t ws_max_queue_bytes = 256U * 1024U;
+    std::uint32_t ws_max_send_bytes  = 64U * 1024U;
+
+    // The longest a message waits to be written, for a server whose thread of a connection reads
+    // and writes in turns (cpp-httplib): it comes round at least this often. 0 is 1 ms.
+    std::uint32_t ws_drain_interval_ms = 10;
 };
 
 class IHttpServer {
@@ -71,6 +94,24 @@ public:
 
     // The port actually listened on: useful when the configuration said 0.
     virtual std::uint16_t port() const = 0;
+
+    // ---- WebSocket (docs/adr/0007). Optional: a server that does not have it says so.
+
+    // Sets the handler of the connections upgraded on `path` (an exact path, not a pattern), to be
+    // done before start(), and again if the server is stopped: the new one takes the place of the
+    // one set before. A null handler removes the endpoint. The server keeps the handler alive as
+    // long as it runs. False, with a reason in `*error` if given, if the server cannot (it has no
+    // WebSocket, it is running, the path is not an absolute path).
+    virtual bool set_websocket(const std::string& /*path*/,
+                               const std::shared_ptr<IWsHandler>& /*handler*/, std::string* error) {
+        if (error != nullptr) {
+            *error = "this server has no WebSocket";
+        }
+        return false;
+    }
+
+    // The counters of the WebSocket connections; zeros for a server without them.
+    virtual WsServerStats ws_stats() const { return {}; }
 };
 
 }  // namespace http

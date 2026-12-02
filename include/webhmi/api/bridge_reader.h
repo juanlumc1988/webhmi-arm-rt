@@ -11,6 +11,7 @@
 #ifndef WEBHMI_API_BRIDGE_READER_H
 #define WEBHMI_API_BRIDGE_READER_H
 
+#include <cstddef>
 #include <cstdint>
 
 #include "webhmi/bridge/contract.h"
@@ -56,6 +57,12 @@ public:
     // The latest the RT side has published. Never blocks on the RT side, and may
     // be called from several threads at once.
     virtual BridgeSnapshot read() = 0;
+
+    // Takes up to `max` events off the telemetry ring, oldest first, into `out`, and returns how
+    // many (0 if the RT side is not there or nothing is queued). The web side is the ring's only
+    // consumer, and so there is to be one caller of this in the process: the telemetry pump. Never
+    // blocks on the RT side, and does nothing to look for it again (read() does).
+    virtual std::size_t drain_telemetry(bridge::TelemetryEvent* out, std::size_t max) = 0;
 };
 
 }  // namespace api

@@ -12,8 +12,33 @@ export interface MockStatus {
 
 export function statusFor(scenario: string, elapsedMs: number): MockStatus;
 
+export const TELEMETRY_PATH: string;
+export const TELEMETRY_HZ: number;
+
+export interface MockSignal {
+  id: number;
+  value: number;
+  seq: number;
+  ts_ns: number;
+  flags: number;
+}
+
+export interface MockFrame {
+  v: number;
+  type: string;
+  seq: number;
+  ts_ns: number;
+  rt_dropped: number;
+  coalesced: number;
+  signals: MockSignal[];
+}
+
+export function telemetryFrame(n: number, elapsedMs: number): MockFrame;
+
 export interface Mock {
   readonly paths: string[];
+  /** Clients of the telemetry WebSocket, now. */
+  readonly clients: number;
   listen(port?: number, host?: string): Promise<number>;
   close(): Promise<void>;
   setScenario(name: string): void;

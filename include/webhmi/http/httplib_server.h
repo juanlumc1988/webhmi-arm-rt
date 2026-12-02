@@ -49,9 +49,21 @@ public:
     bool running() const override;
     std::uint16_t port() const override;
 
+    // WebSocket (docs/adr/0007). A connection is served by the thread of the pool that took its
+    // upgrade, which reads and writes in turns: it reads with a short timeout
+    // (ServerConfig::ws_drain_interval_ms) and writes what has been queued each time it comes
+    // round. The pool has `threads` for requests and grows by `max_websockets` for the connections.
+    // The library's own heartbeat (a thread per connection) is off: a peer that vanished is found
+    // by TCP keepalive (set on every connection) and by the write timeout.
+    bool set_websocket(const std::string& path, const std::shared_ptr<IWsHandler>& handler,
+                       std::string* error) override;
+    WsServerStats ws_stats() const override;
+
 private:
     struct Impl;  // holds the library's types, so its header stays out of this one
     std::unique_ptr<Impl> impl_;
+    std::string ws_path_;
+    std::shared_ptr<IWsHandler> ws_handler_;
 };
 
 }  // namespace http

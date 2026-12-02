@@ -52,7 +52,9 @@
       "additionalProperties": false,
       "properties": {
         "rate_hz": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Telemetry pushed to each client per second; 0 pushes none." },
-        "max_websockets": { "type": "integer", "minimum": 0, "maximum": 1024 }
+        "max_websockets": { "type": "integer", "minimum": 0, "maximum": 1024, "description": "WebSocket connections admitted at once, which hold a thread each: the next upgrade is answered 503. 0 serves none." },
+        "slow_client": { "type": "string", "enum": ["drop", "disconnect"], "description": "What is done with a client that cannot take the frames. drop: its frames are replaced by newer ones, and counted, for as long as it is slow. disconnect: and its connection is closed (1013) once it has been unable to take frames for slow_client_ms." },
+        "slow_client_ms": { "type": "integer", "minimum": 100, "maximum": 600000, "description": "How long a client may go without being able to take a frame before it counts as slow." }
       }
     },
     "resources": {
@@ -67,7 +69,7 @@
         },
         "scheduler": { "type": "string", "enum": ["other", "batch", "idle"], "description": "Never a real-time policy: the web side must not compete with the real-time one." },
         "nice": { "type": "integer", "minimum": 0, "maximum": 19, "description": "Never negative." },
-        "memory_limit_bytes": { "type": "integer", "minimum": 0, "maximum": 68719476736, "description": "0 for none, otherwise at least 8 MiB for the stack of each thread (the serving ones, the listening one and the main one) and 8 MiB of heap: (threads + 2) × 8 + 8. The daemon gives its threads stacks of 8 MiB whatever the ulimit of the process, so this is enough; a limit lower than that makes it unable to create its threads. The hard limit is the service manager's (MemoryMax=)." }
+        "memory_limit_bytes": { "type": "integer", "minimum": 0, "maximum": 68719476736, "description": "0 for none, otherwise at least 8 MiB for the stack of each thread (the serving ones, one for each WebSocket connection admitted, the listening one, the telemetry pump and the main one) and 8 MiB of heap: (threads + max_websockets + 3) × 8 + 8. The daemon gives its threads stacks of 8 MiB whatever the ulimit of the process, so this is enough; a limit lower than that makes it unable to create its threads. The hard limit is the service manager's (MemoryMax=)." }
       }
     },
     "log": {

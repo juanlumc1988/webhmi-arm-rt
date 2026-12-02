@@ -34,13 +34,18 @@
 #include "sanitized.h"  // IWYU pragma: keep
 #include "tcp_client.h"
 #include "temp_tree.h"
+#include "webhmi/bridge/clock.h"
 #include "webhmi/core/version.h"
+#include "ws_client.h"
+#include "ws_schema.h"
 
 using nlohmann::json;
 using webhmi::testing_support::ChildProcess;
 using webhmi::testing_support::command_for;
 using webhmi::testing_support::http_exchange;
+using webhmi::testing_support::telemetry_problems;
 using webhmi::testing_support::TempTree;
+using webhmi::testing_support::WsRawClient;
 
 namespace {
 
@@ -354,6 +359,65 @@ TEST(DaemonProcess, ServesTheFrontEndItWasGivenAndSaysWhatItLoaded) {
 
 // ---- the whole path: a real-time process, the daemon, an HTTP client ---------------------------
 
+// The whole path, as three programs and with nothing of ours between them: the RT simulator writes
+// events into the ring in shared memory, the daemon's pump takes them off, and a WebSocket client
+// reads them, at the rate of the profile and as the document says they are; and when the RT process
+// is replaced by another, the same client's connection carries on with the new one's events.
+TEST(DaemonProcess, TheTelemetryOfTheRtProcessReachesAWebSocketClientAndFollowsItsRestarts) {
+    const std::string region = unique_region();
+    ChildProcess daemon;
+    ASSERT_TRUE(daemon.start(daemon_command({"--port", "0", "--region", region})));
+    const std::uint16_t port = port_of(&daemon);
+    ASSERT_NE(port, 0) << daemon.stderr_text();
+    WsRawClient client;
+    int upgrade = 0;
+    ASSERT_TRUE(client.open(port, "/api/v1/telemetry", &upgrade)) << upgrade;
+
+    // The shared profile: 10 Hz. Frames carry the signals the simulator produces.
+    const auto first_frame = [&](int timeout_ms) {
+        std::string text;
+        json frame;
+        if (client.read_text(&text, timeout_ms)) {
+            frame = json::parse(text);
+        }
+        return frame;
+    };
+    {
+        ChildProcess rt;
+        ASSERT_TRUE(rt.start(sim_command({"--name", region, "--duration-ms", "60000", "--quiet"})));
+        const json frame = first_frame(60000);
+        ASSERT_TRUE(frame.is_object()) << "no frame from the RT process: " << daemon.stderr_text();
+        EXPECT_EQ(frame["v"], 1);
+        EXPECT_EQ(frame["type"], "telemetry");
+        EXPECT_FALSE(frame["signals"].empty());
+        EXPECT_TRUE(telemetry_problems("TelemetryFrame", frame.dump()).empty()) << frame.dump();
+        rt.send_signal(SIGTERM);
+        int code = -99;
+        ASSERT_TRUE(rt.wait_exit(kStopMs, &code));
+    }
+
+    // A new RT process, with a new region: the daemon finds it, and the connection that was open
+    // all the while gets its events. What is from the new one is told by its clock: the time of its
+    // events is after the time the old one was gone, and the clock is the same.
+    const std::uint64_t gone_at = webhmi::bridge::monotonic_ns();
+    ChildProcess again;
+    ASSERT_TRUE(again.start(sim_command({"--name", region, "--duration-ms", "60000", "--quiet"})));
+    bool from_the_new_one = false;
+    for (int i = 0; i < 600 && !from_the_new_one; ++i) {
+        const json frame = first_frame(100);  // those of the old one may still be on the way
+        from_the_new_one = frame.is_object() && frame["ts_ns"].get<std::uint64_t>() > gone_at;
+    }
+    EXPECT_TRUE(from_the_new_one) << "the same connection, and the RT process that came after";
+
+    again.send_signal(SIGTERM);
+    int code = -99;
+    EXPECT_TRUE(again.wait_exit(kStopMs, &code));
+    daemon.send_signal(SIGTERM);
+    EXPECT_TRUE(daemon.wait_exit(kStopMs, &code));
+    EXPECT_EQ(code, 0);
+    EXPECT_TRUE(client.wait_for_close(2000)) << "and the client was told the daemon went";
+}
+
 TEST(DaemonProcess, ShowsWhatTheRtProcessDoesAndFollowsItsRestarts) {
     const std::string region = unique_region();
     ChildProcess daemon;
@@ -604,8 +668,8 @@ TEST(DaemonProcessResources, AMemoryLimitAtTheFloorStillRunsTheDaemonWhateverThe
 #endif
     const TempTree tree;
     tree.write_site("index.html", "<html>hmi</html>");
-    // minimal: one serving thread, so the floor is (1 + 2) * 8 + 8 = 32 MiB.
-    constexpr std::uint64_t kFloor = std::uint64_t{32} * 1024 * 1024;
+    // minimal: one serving thread and one WebSocket, so the floor is (1 + 1 + 3) * 8 + 8 = 48 MiB.
+    constexpr std::uint64_t kFloor = std::uint64_t{48} * 1024 * 1024;
     TempTree::write(tree.outside(), "mem.json",
                     R"({"profile": "minimal", "resources": {"memory_limit_bytes": )" +
                         std::to_string(kFloor) + "}}");
@@ -642,6 +706,17 @@ TEST(DaemonProcessResources, AMemoryLimitAtTheFloorStillRunsTheDaemonWhateverThe
         for (int i = 0; i < 50; ++i) {
             ASSERT_EQ(http_exchange(port, "GET", "/api/v1/health").status, 200) << how << " " << i;
         }
+        // The floor counts the thread of the one WebSocket this profile admits, and the pump's: a
+        // client at the floor is served, and answers a ping, so its thread runs under the limit.
+        WsRawClient client;
+        int upgrade = 0;
+        ASSERT_TRUE(client.open(port, "/api/v1/telemetry", &upgrade)) << how << ": " << upgrade;
+        ASSERT_TRUE(client.send_text(R"({"v":1,"type":"ping"})")) << how;
+        std::string pong;
+        ASSERT_TRUE(client.read_text(&pong, 5000)) << how << ": " << daemon.stderr_text();
+        EXPECT_EQ(pong, R"({"v":1,"type":"pong"})") << how;
+        EXPECT_EQ(http_exchange(port, "GET", "/api/v1/health").status, 200)
+            << how << ": and the thread that serves requests is still there";
         daemon.send_signal(SIGTERM);
         int code = -99;
         EXPECT_TRUE(daemon.wait_exit(kStopMs, &code)) << how;

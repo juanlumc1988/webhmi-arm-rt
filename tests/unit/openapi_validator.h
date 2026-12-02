@@ -11,7 +11,8 @@
 // that uses a keyword outside it is reported, so the description cannot come to
 // promise something the tests quietly stopped checking.
 //
-// Supported: $ref (to #/components/..., alone), type (object, array, string,
+// Supported: $ref (to #/components/..., alone), oneOf (exactly one of the schemas matches, and then
+// the schema needs no type of its own), type (object, array, string,
 // integer, number, boolean), nullable, properties, required,
 // additionalProperties (a boolean or a schema), items, enum, minimum, maximum,
 // minItems, maxItems, minLength, maxLength. Annotations that say nothing about
@@ -82,7 +83,7 @@ private:
         static const std::set<std::string> k = {
             "type",     "nullable",  "properties", "required", "additionalProperties",
             "items",    "enum",      "minimum",    "maximum",  "minItems",
-            "maxItems", "minLength", "maxLength"};
+            "maxItems", "minLength", "maxLength",  "oneOf"};
         return k;
     }
 
@@ -118,8 +119,18 @@ private:
                 out->push_back(std::move(problem));
             }
         }
-        if (!schema.contains("type")) {
+        if (!schema.contains("type") && !schema.contains("oneOf")) {
             out->push_back(where + ": a schema needs a type");
+        }
+        if (schema.contains("oneOf")) {
+            if (!schema["oneOf"].is_array() || schema["oneOf"].empty()) {
+                out->push_back(where + ": oneOf is a list of schemas");
+            } else {
+                for (std::size_t i = 0; i < schema["oneOf"].size(); ++i) {
+                    walk(schema["oneOf"][i], where + ".oneOf[" + std::to_string(i) + "]", visited,
+                         out);
+                }
+            }
         }
         if (schema.contains("properties")) {
             for (auto it = schema["properties"].begin(); it != schema["properties"].end(); ++it) {
@@ -154,6 +165,22 @@ private:
         }
         if (value.is_null() && schema.value("nullable", false)) {
             return;
+        }
+        if (schema.contains("oneOf")) {
+            std::size_t matching = 0;
+            for (const Json& alternative : schema["oneOf"]) {
+                std::vector<std::string> unused;
+                check(alternative, value, where, &unused);
+                matching += unused.empty() ? 1U : 0U;
+            }
+            if (matching != 1) {
+                out->push_back(where + ": matches " + std::to_string(matching) + " of the " +
+                               std::to_string(schema["oneOf"].size()) +
+                               " schemas of oneOf, and has to match exactly one");
+            }
+            if (!schema.contains("type")) {
+                return;
+            }
         }
         const std::string type = schema.value("type", std::string());
         bool type_ok           = false;

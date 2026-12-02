@@ -7,9 +7,9 @@ nothing has a default of its own in code.
 
 | Profile | When | What the web side does |
 |---|---|---|
-| `dedicated` | cores to spare, the real-time side isolated | 4 threads, 64 connections, 50 Hz telemetry, normal priority |
-| `shared` (default) | the real-time side is present, resources medium | 2 threads, 16 connections, 10 Hz, `nice` 10 |
-| `minimal` | a demanding real-time side, little CPU and RAM | 1 thread, 4 connections, 2 Hz, `nice` 19, `SCHED_BATCH` |
+| `dedicated` | cores to spare, the real-time side isolated | 4 threads, 64 connections, 50 Hz telemetry to 16 clients (a slow one is dropped from the stream, not disconnected), normal priority |
+| `shared` (default) | the real-time side is present, resources medium | 2 threads, 16 connections, 10 Hz to 4 clients (a slow one is disconnected after 5 s), `nice` 10 |
+| `minimal` | a demanding real-time side, little CPU and RAM | 1 thread, 4 connections, 2 Hz to 1 client (disconnected after 3 s if slow), `nice` 19, `SCHED_BATCH` |
 
 The figures are where to start, not measurements; they are to be tuned on the real
 hardware with the real real-time load (roadmap E7). `cpu_affinity` is empty in all of
@@ -54,7 +54,9 @@ waits for the first, because it is judged on the values that were read.
   priority);
 * settings that contradict each other: `threads` or `telemetry.max_websockets` above
   `server.max_connections`, a CPU listed twice, a memory limit too small for the stacks of the
-  threads (8 MiB each: `(threads + 2) × 8 + 8` MiB at least).
+  threads (8 MiB each: `(threads + max_websockets + 3) × 8 + 8` MiB at least: the serving
+  threads, one for each WebSocket connection admitted, the listening thread, the telemetry pump and
+  the main one).
 
 The schema describes what a schema can say; the program's own validation is authoritative and
 also checks the constraints between settings.
@@ -92,6 +94,8 @@ server its threads (a limit on memory or on tasks), `webhmid` stops with exit st
 library the step fails, and so does the start, which says why.
 
 `server.listen`, `port`, `threads`, `max_connections`, the three timeouts and `max_body_bytes` reach
-the server (at most `max_connections` connections are held at once; the next is closed). Not yet
-consumed: `telemetry.rate_hz` and `telemetry.max_websockets`, which belong to the WebSocket
-telemetry (E4); they are validated with the rest and wait there.
+the server (at most `max_connections` connections are held at once; the next is closed).
+`telemetry.rate_hz`, `max_websockets`, `slow_client` and `slow_client_ms` reach the telemetry
+(docs/adr/0007): a pump that sends at most `rate_hz` messages a second to the clients of
+`GET /api/v1/telemetry` (a WebSocket), at most `max_websockets` of them at once. With either at 0
+there is no endpoint and no pump.

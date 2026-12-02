@@ -27,8 +27,12 @@
 // (rt.state "disconnected"): the interface has to be there to show that the other side is
 // not.
 //
-// Not yet consumed: telemetry.rate_hz and telemetry.max_websockets, which belong to the
-// WebSocket telemetry (E4); they are validated with the rest and wait there.
+// The telemetry (docs/adr/0007): with telemetry.rate_hz and telemetry.max_websockets above 0 the
+// daemon also serves a WebSocket at /api/v1/telemetry, behind the same limits and authentication
+// as every other request, and runs a pump that takes the RT side's events off the ring at that rate
+// and gives the latest of each signal to the clients. A thread for the pump, and one for each
+// WebSocket connection (up to max_websockets) beyond the serving ones: the limits of the process
+// (the memory floor, TasksMax=) count them.
 
 #ifndef WEBHMI_DAEMON_DAEMON_H
 #define WEBHMI_DAEMON_DAEMON_H
@@ -45,6 +49,8 @@
 #include "webhmi/http/router.h"
 #include "webhmi/http/static_site.h"
 #include "webhmi/platform/os_resources.h"
+#include "webhmi/telemetry/hub.h"
+#include "webhmi/telemetry/pump.h"
 
 namespace webhmi {
 namespace daemon {
@@ -94,7 +100,18 @@ public:
     // The port listened on: what a port of 0 became.
     std::uint16_t port() const { return server_.port(); }
 
+    // The clients of the telemetry and what has been done about them; null if there is no
+    // telemetry.
+    const telemetry::Hub* telemetry_hub() const { return hub_.get(); }
+    telemetry::PumpCounters telemetry_counters() const {
+        return pump_ ? pump_->counters() : telemetry::PumpCounters();
+    }
+
 private:
+    // The steps of start(), each of which says why it failed.
+    bool apply_process_resources(const config::Config& config, std::string* error) const;
+    bool start_pump(const config::Config& config, std::string* error);
+
     Dependencies dependencies_;
 
     // Declared in the order they are needed in, so that the server, which uses
@@ -104,7 +121,9 @@ private:
     http::StaticSite site_;
     http::Router router_;
     http::Handler handler_;
+    std::shared_ptr<telemetry::Hub> hub_;  // also held by the server, which calls it
     http::HttplibServer server_;
+    std::unique_ptr<telemetry::Pump> pump_;  // after the server: stopped before it
 };
 
 }  // namespace daemon

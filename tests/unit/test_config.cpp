@@ -42,7 +42,8 @@ TEST(Config, EverySettingCanBeOverridden) {
         "bridge": { "region": "/rt-2", "stale_after_ms": 500 },
         "frontend": { "static_dir": "/srv/web" },
         "auth": { "mode": "none" },
-        "telemetry": { "rate_hz": 7, "max_websockets": 5 },
+        "telemetry": { "rate_hz": 7, "max_websockets": 5, "slow_client": "disconnect",
+                       "slow_client_ms": 1234 },
         "resources": { "cpu_affinity": [0, 2], "scheduler": "idle", "nice": 5,
                        "memory_limit_bytes": 134217728 },
         "log": { "level": "debug" }
@@ -62,6 +63,8 @@ TEST(Config, EverySettingCanBeOverridden) {
     EXPECT_EQ(c.frontend.static_dir, "/srv/web");
     EXPECT_EQ(c.telemetry.rate_hz, 7U);
     EXPECT_EQ(c.telemetry.max_websockets, 5U);
+    EXPECT_EQ(c.telemetry.slow_client, SlowClientPolicy::kDisconnect);
+    EXPECT_EQ(c.telemetry.slow_client_ms, 1234U);
     EXPECT_EQ(c.resources.cpu_affinity, (std::vector<std::uint32_t>{0, 2}));
     EXPECT_EQ(c.resources.scheduler, SchedulerPolicy::kIdle);
     EXPECT_EQ(c.resources.nice, 5U);
@@ -265,6 +268,8 @@ TEST(ConfigKeys, EverySettingRefusesTheWrongType) {
         {"auth", "mode", "0"},
         {"telemetry", "rate_hz", "\"10\""},
         {"telemetry", "max_websockets", "false"},
+        {"telemetry", "slow_client_ms", "\"soon\""},
+        {"telemetry", "slow_client", "3"},
         {"resources", "cpu_affinity", "3"},
         {"resources", "cpu_affinity", "[\"0\"]"},
         {"resources", "scheduler", "1"},
@@ -329,6 +334,7 @@ TEST(ConfigRanges, EachNumberIsAcceptedAtItsEdgesAndRefusedJustBeyond) {
         {"bridge", "stale_after_ms", "1", "0", "86400000", "86400001"},
         {"telemetry", "rate_hz", "0", nullptr, "1000", "1001"},
         {"telemetry", "max_websockets", "0", nullptr, "16", "1025"},
+        {"telemetry", "slow_client_ms", "100", "99", "600000", "600001"},
         {"resources", "nice", "0", nullptr, "19", "20"},
     };
     // Over the baseline, which has room on every side (threads 4, 64 connections,
@@ -377,23 +383,42 @@ TEST(ConfigRanges, TheMemoryLimitIsNoneOrEnoughForTheStacksOfTheThreadsItApplies
     EXPECT_FALSE(load_file(with("resources", "memory_limit_bytes", std::to_string(max + 1))).ok());
     EXPECT_FALSE(load_file(with("resources", "memory_limit_bytes", "1")).ok());
 
-    // The floor is the stack of each serving thread, of the listening one and of the main one,
-    // 8 MiB each, and 8 MiB for the heap: (threads + 2) * 8 + 8.
+    // The floor is the stack of each serving thread, of each WebSocket connection admitted (they
+    // hold a thread each), of the listening one, of the telemetry pump and of the main one, 8 MiB
+    // each, and 8 MiB for the heap: (threads + max_websockets + 3) * 8 + 8.
     for (const std::uint32_t threads : {1U, 2U, 4U, 16U}) {
-        const std::uint64_t floor = (std::uint64_t{threads} + 2) * 8 * mib + 8 * mib;
-        const std::string files   = R"("max_connections":64,"threads":)" + std::to_string(threads);
-        const auto file           = [&](std::uint64_t limit) {
-            return R"({"server":{)" + files + R"(},"resources":{"memory_limit_bytes":)" +
-                   std::to_string(limit) + "}}";
-        };
-        EXPECT_TRUE(load_file(file(floor)).ok()) << threads << " threads, at the floor";
-        const LoadResult below = load_file(file(floor - 1));
-        EXPECT_TRUE(has_problem_at(below, "resources.memory_limit_bytes"))
-            << threads << " threads, one byte below the floor";
-        EXPECT_NE(message_at(below, "resources.memory_limit_bytes").find(std::to_string(floor)),
-                  std::string::npos)
-            << "and the message says the floor: "
-            << message_at(below, "resources.memory_limit_bytes");
+        for (const std::uint32_t websockets : {0U, 1U, 16U}) {
+            const std::uint64_t floor =
+                (std::uint64_t{threads} + websockets + 3) * 8 * mib + 8 * mib;
+            const std::string files =
+                R"("max_connections":64,"threads":)" + std::to_string(threads);
+            const auto file = [&](std::uint64_t limit) {
+                return R"({"server":{)" + files + R"(},"telemetry":{"max_websockets":)" +
+                       std::to_string(websockets) + R"(},"resources":{"memory_limit_bytes":)" +
+                       std::to_string(limit) + "}}";
+            };
+            EXPECT_TRUE(load_file(file(floor)).ok())
+                << threads << " threads, " << websockets << " WebSockets, at the floor";
+            const LoadResult below = load_file(file(floor - 1));
+            EXPECT_TRUE(has_problem_at(below, "resources.memory_limit_bytes"))
+                << threads << " threads, " << websockets << " WebSockets, one byte below the floor";
+            EXPECT_NE(message_at(below, "resources.memory_limit_bytes").find(std::to_string(floor)),
+                      std::string::npos)
+                << "and the message says the floor: "
+                << message_at(below, "resources.memory_limit_bytes");
+        }
+    }
+}
+
+TEST(ConfigRanges, TheSlowClientPolicyIsOneOfTheTwoAndNothingElse) {
+    for (const char* ok : {"drop", "disconnect"}) {
+        EXPECT_TRUE(load_file(std::string(R"({"telemetry":{"slow_client":")") + ok + "\"}}").ok())
+            << ok;
+    }
+    for (const char* bad : {"ignore", "", "Drop", "disconnect "}) {
+        const LoadResult result =
+            load_file(std::string(R"({"telemetry":{"slow_client":")") + bad + "\"}}");
+        EXPECT_TRUE(has_problem_at(result, "telemetry.slow_client")) << '"' << bad << '"';
     }
 }
 
