@@ -417,7 +417,9 @@ TYPED_TEST(WsContract, ALatestMessageEndsUpDeliveredAndNothingOlderComesAfterIt)
             break;
         }
     }
-    EXPECT_GE(connection->stats().messages_sent, 1U);
+    // A message is counted as sent after it was written, so the client can have it before the count
+    // does: the count is waited for, not read.
+    EXPECT_TRUE(wait_for([&] { return connection->stats().messages_sent >= 1; }, 3000ms));
 }
 
 TYPED_TEST(WsContract, TheApplicationCanCloseAndTheClientSeesWhy) {

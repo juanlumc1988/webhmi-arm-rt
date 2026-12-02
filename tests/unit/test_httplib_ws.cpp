@@ -202,12 +202,20 @@ TEST(HttplibWs, ConnectionsCostNoThreadBeyondThePoolsAndTheHeartbeatOfTheLibrary
         ASSERT_TRUE(clients.back()->open(server.port(), "/ws")) << i;
     }
     ASSERT_TRUE(wait_for([&] { return keeper->opened() == 4; }, 3000ms));
-    // Four connections hold four threads: the two of the pool, and two that the pool made for them
-    // (it grows to threads + max_websockets). None for a heartbeat, none for a writer.
-    EXPECT_TRUE(wait_for([&] { return threads_since(before_connections) == 2; }, 3000ms))
+    // Four connections hold four threads of the pool: the two it had and at least two it made for
+    // them. The library makes a thread for a job when none is waiting for one, and a thread that
+    // has only just started may not be waiting yet, so on a busy machine it can make more than it
+    // needed: what is fixed is the most it may have, the threads of the pool plus the room for the
+    // connections. Were there a thread for the heartbeat of each connection, or one to write it,
+    // there would be four more than that.
+    const std::size_t most_new = 4;  // threads + max_websockets (6) less the two it had
+    EXPECT_TRUE(wait_for([&] { return threads_since(before_connections) >= 2; }, 3000ms))
         << threads_since(before_connections) << " new threads for 4 connections on a pool of 2";
-    std::this_thread::sleep_for(100ms);
-    EXPECT_EQ(threads_since(before_connections), 2U) << "and it stays at that";
+    std::this_thread::sleep_for(150ms);
+    const std::size_t settled = threads_since(before_connections);
+    EXPECT_LE(settled, most_new) << "no thread for a connection beyond the pool's room";
+    std::this_thread::sleep_for(150ms);
+    EXPECT_EQ(threads_since(before_connections), settled) << "and it does not go on growing";
 }
 
 TEST(HttplibWs, PlainRequestsAreStillServedWhileEveryWebSocketIsOpen) {
@@ -254,34 +262,49 @@ TEST(HttplibWs, AClientThatDoesNotReadCostsOneMessageOfMemoryAndNobodyElsesTime)
     ASSERT_TRUE(server.set_websocket("/ws", keeper, &error)) << error;
     ASSERT_TRUE(server.start(c, pong(), &error)) << error;
 
+    // One after the other, and each told to the handler before the next connects: the handler is
+    // told on the connection's own thread, and on a busy machine the second can be told first.
     WsRawClient slow;   // never reads, with a small buffer, so that the server's fills
     WsRawClient quick;  // reads everything
     ASSERT_TRUE(slow.open(server.port(), "/ws", nullptr, nullptr, "", 4096));
+    ASSERT_TRUE(wait_for([&] { return keeper->opened() == 1; }, 3000ms));
     ASSERT_TRUE(quick.open(server.port(), "/ws"));
     ASSERT_TRUE(wait_for([&] { return keeper->opened() == 2; }, 3000ms));
     const std::shared_ptr<IWsConnection> to_slow  = keeper->connection(0);
     const std::shared_ptr<IWsConnection> to_quick = keeper->connection(1);
 
-    // The "frames" of a telemetry stream, big enough to fill the slow client's path in a second.
-    constexpr int kFrames        = 200;
+    // The frames to the slow client, big enough to fill its path; to the quick one, small, since
+    // what is tested is that it is not held up by the other and not how much it can carry. They are
+    // sent, every few milliseconds, until the slow client's connection has been seen to fall behind
+    // (a frame replaced one that was not written), which is when its thread is held by the peer
+    // that does not read, and then a little more: how soon that is depends on the buffers of the
+    // kernel and on how often a busy machine runs the thread.
     constexpr std::size_t kBytes = std::size_t{32} * 1024;
+    constexpr int kAtLeast       = 50;
+    constexpr int kAtMost        = 6000;
+    std::atomic<int> sent{0};
+    std::atomic<bool> producing{true};
     std::atomic<int> received{0};
     std::atomic<long long> worst_gap_ms{0};
     std::atomic<bool> in_order{true};
     std::thread reader([&] {
         auto last  = std::chrono::steady_clock::now();
         int expect = 0;
-        while (received.load() < kFrames) {
+        for (;;) {
             std::string text;
-            if (!quick.read_text(&text, 5000)) {
-                break;
+            if (!quick.read_text(&text, 200)) {
+                if (quick.got_close() || quick.eof() ||
+                    (!producing.load() && received.load() >= sent.load())) {
+                    break;
+                }
+                continue;
             }
             const auto now = std::chrono::steady_clock::now();
             worst_gap_ms   = std::max<long long>(
                 worst_gap_ms.load(),
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last).count());
             last = now;
-            // The number is at the front: "<n>:" and then padding.
+            // The number is at the front: "<n>:" and then what follows.
             if (std::stoi(text) != expect) {
                 in_order = false;
             }
@@ -289,23 +312,41 @@ TEST(HttplibWs, AClientThatDoesNotReadCostsOneMessageOfMemoryAndNobodyElsesTime)
             ++received;
         }
     });
+    // However the test ends, the thread is joined: a joinable thread destroyed ends the process.
+    const struct Joiner {
+        std::thread* thread;
+        ~Joiner() {
+            if (thread->joinable()) {
+                thread->join();
+            }
+        }
+    } joiner{&reader};
 
     long long replaced_slow = 0;
-    for (int i = 0; i < kFrames; ++i) {
+    for (int i = 0; i < kAtMost && (replaced_slow == 0 || i < kAtLeast); ++i) {
         const std::string frame = std::to_string(i) + ":" + std::string(kBytes, 'p');
         // To the quick one, in order (plain sends: it keeps up); to the slow one, the latest.
-        ASSERT_EQ(to_quick->send(frame), WsSend::kQueued) << i;
+        if (to_quick->send(std::to_string(i) + ":quick") != WsSend::kQueued) {
+            ADD_FAILURE() << "the quick client's queue refused frame " << i;
+            break;
+        }
+        ++sent;
         if (to_slow->send_latest(frame) == WsSend::kReplaced) {
             ++replaced_slow;
         }
         std::this_thread::sleep_for(5ms);
     }
+    producing = false;
     reader.join();
 
-    EXPECT_EQ(received.load(), kFrames) << "the client that reads got every frame";
+    EXPECT_GT(replaced_slow, 0) << "the slow client's frames were replaced, not queued (and it was "
+                                << "fed " << sent.load() << " frames)";
+    EXPECT_EQ(received.load(), sent.load()) << "the client that reads got every frame";
     EXPECT_TRUE(in_order.load()) << "in order";
-    EXPECT_LT(worst_gap_ms.load(), 400) << "and none was held up by the other one's stall";
-    EXPECT_GT(replaced_slow, 0) << "the slow client's frames were replaced, not queued";
+    // The slow client's thread is held for the write timeout (1500 ms): had the quick one been held
+    // up by it, a gap would be that long. A scheduler that is busy makes gaps of tens of
+    // milliseconds.
+    EXPECT_LT(worst_gap_ms.load(), 1000) << "and none was held up by the other one's stall";
     EXPECT_LE(to_slow->stats().queued_bytes, kBytes + 16)
         << "what is held for it is one frame at most";
     EXPECT_EQ(to_quick->stats().messages_replaced, 0U)

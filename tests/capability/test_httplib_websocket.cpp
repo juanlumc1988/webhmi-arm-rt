@@ -298,7 +298,10 @@ TEST(HttplibWebSocket, ADeadClientIsFoundByThePingsAndTheConnectionEnds) {
 TEST(HttplibWebSocket, AnAnsweringClientIsKeptWhileItIsThere) {
     WsServer s(2);
     s.server.set_websocket_ping_interval(1);
-    s.server.set_websocket_max_missed_pongs(1);
+    // Three unanswered, and not one: a client that answers a ping within 200 ms is not ended, and a
+    // machine that is busy (a CI runner, with something else on both CPUs) may not run it for a
+    // second.
+    s.server.set_websocket_max_missed_pongs(3);
     std::atomic<bool> done{false};
     s.websocket([&](const httplib::Request&, httplib::ws::WebSocket& ws) {
         std::string message;

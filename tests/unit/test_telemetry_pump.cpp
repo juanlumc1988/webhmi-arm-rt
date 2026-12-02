@@ -280,34 +280,47 @@ TEST(TelemetryPumpThread, DoesNotExceedItsRateWhateverTheRtSideProduces) {
 namespace {
 
 // A sink that is slow once, as a machine can be (a stop of the process, a swap, a busy CPU), and
-// notes when each frame came.
+// notes when each frame came and when the stall ended.
 class StallingSink final : public IFrameSink {
 public:
     bool has_listeners() const override { return true; }
     void publish(const std::string& /*frame*/) override {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        times_.push_back(std::chrono::steady_clock::now());
-        if (times_.size() == 1) {
+        std::size_t index = 0;
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            times_.push_back(std::chrono::steady_clock::now());
+            index = times_.size();
+        }
+        if (index == 1) {
             std::this_thread::sleep_for(300ms);
+            const std::lock_guard<std::mutex> lock(mutex_);
+            stall_end_ = std::chrono::steady_clock::now();
         }
     }
     std::vector<std::chrono::steady_clock::time_point> times() const {
         const std::lock_guard<std::mutex> lock(mutex_);
         return times_;
     }
+    std::chrono::steady_clock::time_point stall_end() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return stall_end_;
+    }
 
 private:
     mutable std::mutex mutex_;
     std::vector<std::chrono::steady_clock::time_point> times_;
+    std::chrono::steady_clock::time_point stall_end_;
 };
 
 }  // namespace
 
 TEST(TelemetryPumpThread, AfterAStallItGoesBackToItsRateAndDoesNotCatchUpWithABurst) {
+    constexpr std::size_t kFramesAfter = 8;
+    constexpr auto kPeriod             = 20ms;  // 50 Hz
     FakeBridge bridge;
     StallingSink sink;
     PumpOptions options;
-    options.rate_hz = 50;  // 20 ms
+    options.rate_hz = 50;
     Pump pump(&bridge, &sink, options);
     std::atomic<bool> stop{false};
     std::thread producer([&] {
@@ -319,20 +332,33 @@ TEST(TelemetryPumpThread, AfterAStallItGoesBackToItsRateAndDoesNotCatchUpWithABu
         }
     });
     ASSERT_TRUE(pump.start(nullptr));
-    std::this_thread::sleep_for(900ms);
+    // Until it has sent a few frames after the stall, however long a busy machine takes (a fixed
+    // time of the test is what a slow runner would end before).
+    const auto limit = std::chrono::steady_clock::now() + 20s;
+    while (sink.times().size() < kFramesAfter + 1 && std::chrono::steady_clock::now() < limit) {
+        std::this_thread::sleep_for(10ms);
+    }
     stop = true;
     producer.join();
     pump.stop();
 
     const auto times = sink.times();
-    ASSERT_GE(times.size(), 5U) << "it went on after the stall";
+    ASSERT_GE(times.size(), kFramesAfter + 1) << "it went on after the stall";
     // The first frame stalled for 300 ms, which is 15 periods. Catching up would be 15 frames one
-    // after another; going back to the rate is one every 20 ms (a gap of 10 ms or more, allowing
-    // for the scheduler).
-    for (std::size_t i = 2; i < times.size(); ++i) {
-        const auto gap =
-            std::chrono::duration_cast<std::chrono::milliseconds>(times[i] - times[i - 1]);
-        EXPECT_GE(gap.count(), 10) << "frames " << i - 1 << " and " << i << " came together";
+    // after another, right after the stall. The timer is an absolute time that is moved forward
+    // from the end of the stall, so the n-th frame after it cannot come before n periods have gone
+    // by, however late the scheduler runs the ones before (a late frame is followed by one that is
+    // not late, which is a short gap and is no burst). A little is allowed for the clock.
+    const auto stall_end = sink.stall_end();
+    for (std::size_t n = 1; n < times.size(); ++n) {
+        const auto since =
+            std::chrono::duration_cast<std::chrono::milliseconds>(times[n] - stall_end);
+        const auto due = std::chrono::duration_cast<std::chrono::milliseconds>(kPeriod) *
+                         static_cast<long long>(n);
+        EXPECT_GE(since.count() + 3, due.count())
+            << "frame " << n << " after the stall came " << since.count()
+            << " ms after it, before its " << due.count()
+            << " ms: the ones missed were made up for";
     }
 }
 

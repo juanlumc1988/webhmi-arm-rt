@@ -152,6 +152,9 @@ set_tests_properties(rt_sim_cli_rejects_a_bad_region_name PROPERTIES
 # none of the tools they drive.
 add_test(NAME rt_scripts_command_lines COMMAND bash "${PROJECT_SOURCE_DIR}/tests/rt/test-scripts.sh")
 
+# scripts/stress.sh, which runs the unit tests as a CI runner does, against a stand-in for them.
+add_test(NAME stress_script COMMAND bash "${PROJECT_SOURCE_DIR}/tests/test-stress.sh")
+
 add_test(NAME bench_transport_smoke COMMAND webhmi-bench-transport --ops 3000)
 set_tests_properties(bench_transport_smoke PROPERTIES
     PASS_REGULAR_EXPRESSION "shm ring +consumer draining +accepted.*unix socket +consumer stalled +refused")

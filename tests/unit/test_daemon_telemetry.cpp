@@ -153,6 +153,9 @@ TEST(DaemonTelemetry,
         << "about 20 events to a frame, 4 signals";
 
     // And the books balance: every frame built went to the one client, as queued or as replacing.
+    // Counted once the pump has stopped: while it runs, a frame can be in the hub's count and not
+    // yet in its own.
+    daemon.stop();
     const auto hub = daemon.telemetry_hub()->counters();
     EXPECT_EQ(hub.frames_queued + hub.frames_replaced, daemon.telemetry_counters().frames);
 }
