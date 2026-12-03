@@ -240,7 +240,7 @@ protected:
             }
         }
         ADD_FAILURE() << method << " " << path << " is not in the document";
-        return Operation();
+        return {};
     }
 
     // A request through the router alone, and one through the authenticator in front of it.

@@ -11,9 +11,12 @@
 #include <string>
 
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include "fixture.h"
 #include "fuzz_input.h"
+#include "webhmi/http/router.h"
+#include "webhmi/http/types.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     using namespace webhmi;  // NOLINT(google-build-using-namespace)

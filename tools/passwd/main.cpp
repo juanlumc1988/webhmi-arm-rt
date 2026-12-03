@@ -6,6 +6,7 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include <cstddef>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -13,6 +14,13 @@
 #include "passwd/passwd.h"
 
 namespace {
+
+// Writes to the terminal what the person has to read. If that fails there is nothing to say it
+// with, and the password is still read.
+void put(int fd, const char* text, std::size_t size) {
+    const auto written = ::write(fd, text, size);
+    static_cast<void>(written);
+}
 
 // One line from the terminal, without echo. False if there is no terminal.
 bool read_hidden(int fd, const char* prompt, std::string* out) {
@@ -25,13 +33,13 @@ bool read_hidden(int fd, const char* prompt, std::string* out) {
     if (::tcsetattr(fd, TCSAFLUSH, &quiet) != 0) {
         return false;
     }
-    (void)!::write(fd, prompt, std::char_traits<char>::length(prompt));
+    put(fd, prompt, std::char_traits<char>::length(prompt));
     out->clear();
     char c = 0;
     while (::read(fd, &c, 1) == 1 && c != '\n') {
         out->push_back(c);
     }
-    (void)!::write(fd, "\n", 1);
+    put(fd, "\n", 1);
     ::tcsetattr(fd, TCSAFLUSH, &saved);
     return true;
 }

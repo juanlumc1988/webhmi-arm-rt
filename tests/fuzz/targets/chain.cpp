@@ -13,8 +13,8 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <map>
 #include <string>
+#include <utility>
 
 #include "fixture.h"
 #include "fuzz_input.h"
@@ -23,7 +23,9 @@
 #include "webhmi/http/guard.h"
 #include "webhmi/http/limits.h"
 #include "webhmi/http/middleware.h"
+#include "webhmi/http/router.h"
 #include "webhmi/http/security_headers.h"
+#include "webhmi/http/types.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     using namespace webhmi;  // NOLINT(google-build-using-namespace)

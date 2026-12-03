@@ -67,7 +67,7 @@ public:
     };
     using Clock = std::function<std::uint64_t()>;  // milliseconds, monotonic
 
-    explicit RotatingFile(const Options& options, Clock clock = Clock());
+    explicit RotatingFile(Options options, Clock clock = Clock());
     ~RotatingFile() override;
 
     // Opens the file now, so that a path that cannot be written is found at the start and not at
@@ -165,8 +165,8 @@ private:
 
     void enqueue(Item item);
     void run();
-    std::string format(const Item& item, std::uint64_t seq) const;
-    std::string format_gap(std::uint64_t dropped, std::int64_t time_ms, std::uint64_t seq) const;
+    static std::string format(const Item& item, std::uint64_t seq);
+    static std::string format_gap(std::uint64_t dropped, std::int64_t time_ms, std::uint64_t seq);
 
     IAuditOutput* const output_;
     const AuditOptions options_;

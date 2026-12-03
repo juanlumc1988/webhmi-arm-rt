@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <utility>
 
 #include "webhmi/api/bridge_reader.h"
 #include "webhmi/api/routes.h"
@@ -50,7 +51,7 @@ bool parse_command(const std::string& body, bridge::CommandType* type, std::int6
                    std::string* why) {
     const json doc = json::parse(body, nullptr, false);
     if (doc.is_discarded() || !doc.is_object()) {
-        *why = "the body must be a JSON object: {\"type\": ..., \"argument\": ...}";
+        *why = R"(the body must be a JSON object: {"type": ..., "argument": ...})";
         return false;
     }
     for (const auto& item : doc.items()) {

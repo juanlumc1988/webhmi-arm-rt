@@ -11,10 +11,13 @@
 #include <cstdint>
 
 #include "fuzz_input.h"
+#include "webhmi/api/bridge_reader.h"
 #include "webhmi/api/command_routes.h"
 #include "webhmi/api/fake_bridge.h"
 #include "webhmi/bridge/command_channel.h"
+#include "webhmi/bridge/contract.h"
 #include "webhmi/http/router.h"
+#include "webhmi/http/types.h"
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     using namespace webhmi;  // NOLINT(google-build-using-namespace)

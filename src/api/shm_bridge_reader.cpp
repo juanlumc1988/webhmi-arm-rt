@@ -6,11 +6,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <utility>
 
 #include "webhmi/api/bridge_reader.h"
 #include "webhmi/bridge/clock.h"
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/contract.h"
 #include "webhmi/bridge/seqlock.h"
 #include "webhmi/bridge/shm_region.h"

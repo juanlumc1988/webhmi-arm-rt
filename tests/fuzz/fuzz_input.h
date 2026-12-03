@@ -19,7 +19,7 @@
 // of the corpus fails. (assert() is compiled out of the builds that matter.)
 #define FUZZ_CHECK(condition)                                                                      \
     do {                                                                                           \
-        if (!(condition)) {                                                                        \
+        if (const bool fuzz_holds = (condition); !fuzz_holds) {                                    \
             std::fprintf(stderr, "fuzz property failed: %s (%s:%d)\n", #condition, __FILE__,       \
                          __LINE__);                                                                \
             std::abort();                                                                          \

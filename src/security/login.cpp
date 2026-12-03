@@ -12,6 +12,10 @@
 #include <string_view>
 #include <utility>
 
+#include "webhmi/security/credentials.h"
+#include "webhmi/security/password.h"
+#include "webhmi/security/session.h"
+
 namespace webhmi {
 namespace security {
 

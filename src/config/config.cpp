@@ -371,6 +371,61 @@ bool is_mode_name(const std::string& s) {
 // An origin as a browser sends it, which is how it is compared: lower case, the port only when it
 // is not the default of the scheme, and nothing after the host. One that is written another way
 // could never match, and a setting that never matches is a mistake to refuse, not to ignore.
+bool is_lower_dns_name(const std::string& host) {
+    const auto name = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+    };
+    return !host.empty() && std::all_of(host.begin(), host.end(), name) && host.front() != '.' &&
+           host.front() != '-' && host.back() != '.' && host.back() != '-' &&
+           host.find("..") == std::string::npos;
+}
+
+// "[::1]" or "[::1]:8443" into its host and its port (empty if there is none).
+bool split_bracketed(const std::string& rest, std::string* host, std::string* port) {
+    const std::size_t close = rest.find(']');
+    if (close == std::string::npos) {
+        return false;
+    }
+    *host = rest.substr(1, close - 1);
+    if (close + 1 < rest.size()) {
+        if (rest[close + 1] != ':') {
+            return false;
+        }
+        *port = rest.substr(close + 2);
+        if (port->empty()) {
+            return false;
+        }
+    }
+    const auto hex = [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == ':' || c == '.';
+    };
+    return host->find(':') != std::string::npos && std::all_of(host->begin(), host->end(), hex);
+}
+
+// "name" or "name:8443" into its host and its port (empty if there is none).
+bool split_named(const std::string& rest, std::string* host, std::string* port) {
+    *host                   = rest;
+    const std::size_t colon = rest.find(':');
+    if (colon != std::string::npos) {
+        *host = rest.substr(0, colon);
+        *port = rest.substr(colon + 1);
+        if (port->empty()) {
+            return false;
+        }
+    }
+    return is_lower_dns_name(*host);
+}
+
+// A port that was written because it is not the one the scheme has.
+bool is_explicit_port(const std::string& port, int default_port) {
+    if (port.size() > 5 || port[0] == '0' ||
+        !std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        return false;
+    }
+    const int number = std::stoi(port);
+    return number >= 1 && number <= 65535 && number != default_port;
+}
+
 bool is_origin(const std::string& s) {
     std::string rest;
     int default_port = 0;
@@ -386,57 +441,11 @@ bool is_origin(const std::string& s) {
     if (rest.empty() || rest.size() > 255) {
         return false;
     }
-    std::string host = rest;
+    std::string host;
     std::string port;
-    const bool ipv6 = rest[0] == '[';
-    if (ipv6) {
-        const std::size_t close = rest.find(']');
-        if (close == std::string::npos) {
-            return false;
-        }
-        host = rest.substr(1, close - 1);
-        if (close + 1 < rest.size()) {
-            if (rest[close + 1] != ':') {
-                return false;
-            }
-            port = rest.substr(close + 2);
-            if (port.empty()) {
-                return false;
-            }
-        }
-        const auto hex = [](char c) {
-            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == ':' || c == '.';
-        };
-        if (host.find(':') == std::string::npos || !std::all_of(host.begin(), host.end(), hex)) {
-            return false;
-        }
-    } else {
-        const std::size_t colon = rest.find(':');
-        if (colon != std::string::npos) {
-            host = rest.substr(0, colon);
-            port = rest.substr(colon + 1);
-            if (port.empty()) {
-                return false;
-            }
-        }
-        const auto name = [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
-        };
-        if (host.empty() || !std::all_of(host.begin(), host.end(), name) || host.front() == '.' ||
-            host.front() == '-' || host.back() == '.' || host.back() == '-' ||
-            host.find("..") != std::string::npos) {
-            return false;
-        }
-    }
-    if (!port.empty()) {
-        if (port.size() > 5 || port[0] == '0' ||
-            !std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; })) {
-            return false;
-        }
-        const int number = std::stoi(port);
-        return number >= 1 && number <= 65535 && number != default_port;
-    }
-    return true;
+    const bool shaped =
+        rest[0] == '[' ? split_bracketed(rest, &host, &port) : split_named(rest, &host, &port);
+    return shaped && (port.empty() || is_explicit_port(port, default_port));
 }
 
 // A name that a Host can have: lower case letters, digits, '-' and '.', or an IP literal (an IPv6
@@ -450,11 +459,7 @@ bool is_host_name(const std::string& s) {
         // IPv6 in capitals would not match what is compared.
         return std::none_of(s.begin(), s.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
     }
-    const auto ok = [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
-    };
-    return std::all_of(s.begin(), s.end(), ok) && s.front() != '.' && s.front() != '-' &&
-           s.back() != '.' && s.back() != '-' && s.find("..") == std::string::npos;
+    return is_lower_dns_name(s);
 }
 
 // What decides whom the server answers: the names it is for, and the one rule that keeps it from

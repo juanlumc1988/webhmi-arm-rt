@@ -5,7 +5,6 @@
 #include "webhmi/security/random.h"
 #include "webhmi/security/sha256.h"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>

@@ -555,11 +555,11 @@ public:
     std::string remote_address() const override { return "10.0.0.1"; }
     std::uint64_t session() const override { return session_; }
     bool open() const override { return closes == 0; }
-    webhmi::http::WsSend send(std::string_view) override {
+    webhmi::http::WsSend send(std::string_view /*frame*/) override {
         ++sends;
         return webhmi::http::WsSend::kQueued;
     }
-    webhmi::http::WsSend send_latest(std::string_view) override {
+    webhmi::http::WsSend send_latest(std::string_view /*frame*/) override {
         ++sends;
         return webhmi::http::WsSend::kQueued;
     }

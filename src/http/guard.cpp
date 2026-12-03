@@ -10,7 +10,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include "webhmi/http/middleware.h"
 #include "webhmi/http/router.h"
@@ -47,6 +46,44 @@ struct Authority {
     std::string text;
 };
 
+// "[::1]" or "[::1]:8080" into the address and the port (empty if there is none).
+bool split_bracketed(const std::string& text, std::string* name, std::string* port) {
+    const std::size_t close = text.find(']');
+    if (close == std::string::npos) {
+        return false;
+    }
+    *name = text.substr(1, close - 1);
+    if (!net::is_ipv6_literal(*name)) {
+        return false;
+    }
+    if (close + 1 != text.size()) {
+        if (text[close + 1] != ':') {
+            return false;
+        }
+        *port = text.substr(close + 2);
+        if (!all_digits(*port)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// "name" or "name:8080" into the name and the port (empty if there is none).
+bool split_named(const std::string& text, std::string* name, std::string* port) {
+    const std::size_t colon = text.find(':');
+    *name                   = text.substr(0, colon);
+    if (colon != std::string::npos) {
+        *port = text.substr(colon + 1);
+        if (!all_digits(*port)) {
+            return false;
+        }
+    }
+    const auto allowed = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+    };
+    return !name->empty() && std::all_of(name->begin(), name->end(), allowed);
+}
+
 bool parse_authority(std::string_view in, Authority* out) {
     if (in.empty() || in.size() > kMaxAuthorityChars) {
         return false;
@@ -54,39 +91,8 @@ bool parse_authority(std::string_view in, Authority* out) {
     const std::string text = lower(in);
     std::string name;
     std::string port;
-    if (text[0] == '[') {
-        const std::size_t close = text.find(']');
-        if (close == std::string::npos) {
-            return false;
-        }
-        name = text.substr(1, close - 1);
-        if (!net::is_ipv6_literal(name)) {
-            return false;
-        }
-        if (close + 1 != text.size()) {
-            if (text[close + 1] != ':') {
-                return false;
-            }
-            port = text.substr(close + 2);
-            if (!all_digits(port)) {
-                return false;
-            }
-        }
-    } else {
-        const std::size_t colon = text.find(':');
-        name                    = text.substr(0, colon);
-        if (colon != std::string::npos) {
-            port = text.substr(colon + 1);
-            if (!all_digits(port)) {
-                return false;
-            }
-        }
-        const auto allowed = [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
-        };
-        if (name.empty() || !std::all_of(name.begin(), name.end(), allowed)) {
-            return false;
-        }
+    if (!(text[0] == '[' ? split_bracketed(text, &name, &port) : split_named(text, &name, &port))) {
+        return false;
     }
     if (!port.empty() && (port.size() > 5 || std::stoi(port) > 65535)) {
         return false;
@@ -114,7 +120,7 @@ bool wants_websocket(const Request& request) {
         while (start <= value.size()) {
             std::size_t end         = value.find(',', start);
             end                     = end == std::string::npos ? value.size() : end;
-            std::string token       = value.substr(start, end - start);
+            const std::string token = value.substr(start, end - start);
             const std::size_t first = token.find_first_not_of(" \t");
             const std::size_t last  = token.find_last_not_of(" \t");
             if (first != std::string::npos &&
@@ -131,7 +137,7 @@ bool wants_websocket(const Request& request) {
 bool is_json_content_type(std::string_view value) {
     const std::string text = lower(value);
     const std::size_t semi = text.find(';');
-    const auto trim        = [](std::string s) {
+    const auto trim        = [](const std::string& s) {
         const std::size_t a = s.find_first_not_of(" \t");
         const std::size_t b = s.find_last_not_of(" \t");
         return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
@@ -150,6 +156,51 @@ Response refused(int status, const char* code, const char* message) {
     return Response::error(status, code, message);
 }
 
+// Exactly one Host, and one that is served.
+bool host_is_served(const Request& request, const std::set<std::string>& hosts, Authority* host) {
+    const auto header = request.header("Host");
+    return count(request, "Host") == 1 && header && parse_authority(*header, host) &&
+           hosts.count(host->name) != 0;
+}
+
+// The authority of the page's own origin (either scheme) is the one that was asked for.
+bool is_own_origin(const std::string& text, const Authority& host) {
+    bool same = false;
+    Authority from;
+    for (const char* scheme : {"http://", "https://"}) {
+        const std::string prefix = scheme;
+        if (text.compare(0, prefix.size(), prefix) == 0 &&
+            parse_authority(std::string_view(text).substr(prefix.size()), &from)) {
+            same = from.text == host.text;
+        }
+    }
+    return same;
+}
+
+// What a browser says about where the page came from: none (a client that is not a browser), the
+// page's own, or one that is listed.
+bool origin_is_acceptable(const Request& request, const Authority& host,
+                          const std::set<std::string>& origins) {
+    if (count(request, "Origin") > 1) {
+        return false;
+    }
+    const auto origin = request.header("Origin");
+    if (!origin) {
+        return true;
+    }
+    const std::string text = lower(*origin);
+    return is_own_origin(text, host) || origins.count(text) != 0;
+}
+
+// A body is JSON, said once.
+bool body_type_is_acceptable(const Request& request) {
+    if (request.body.empty()) {
+        return true;
+    }
+    const auto type = request.header("Content-Type");
+    return count(request, "Content-Type") == 1 && type && is_json_content_type(*type);
+}
+
 }  // namespace
 
 Middleware guard_requests(const GuardConfig& config) {
@@ -166,43 +217,16 @@ Middleware guard_requests(const GuardConfig& config) {
     }
 
     return [hosts, origins](const Request& request, const Handler& next) {
-        // Exactly one Host, and one that is served.
         Authority host;
-        const auto header = request.header("Host");
-        if (count(request, "Host") != 1 || !header || !parse_authority(*header, &host) ||
-            hosts.count(host.name) == 0) {
+        if (!host_is_served(request, hosts, &host)) {
             return refused(403, "host_not_allowed", "this host is not served here");
         }
-
         const bool reads = request.method == Method::kGet || request.method == Method::kHead;
-        if (!reads || wants_websocket(request)) {
-            if (count(request, "Origin") > 1) {
-                return refused(403, "origin_not_allowed", "this origin is not allowed");
-            }
-            const auto origin = request.header("Origin");
-            if (origin) {
-                const std::string text = lower(*origin);
-                bool same              = false;
-                Authority from;
-                for (const char* scheme : {"http://", "https://"}) {
-                    const std::string prefix = scheme;
-                    if (text.compare(0, prefix.size(), prefix) == 0 &&
-                        parse_authority(std::string_view(text).substr(prefix.size()), &from)) {
-                        same = from.text == host.text;
-                    }
-                }
-                if (!same && origins.count(text) == 0) {
-                    return refused(403, "origin_not_allowed", "this origin is not allowed");
-                }
-            }
+        if ((!reads || wants_websocket(request)) && !origin_is_acceptable(request, host, origins)) {
+            return refused(403, "origin_not_allowed", "this origin is not allowed");
         }
-
-        if (!request.body.empty()) {
-            const auto type = request.header("Content-Type");
-            if (count(request, "Content-Type") != 1 || !type || !is_json_content_type(*type)) {
-                return refused(415, "unsupported_media_type",
-                               "the body has to be application/json");
-            }
+        if (!body_type_is_acceptable(request)) {
+            return refused(415, "unsupported_media_type", "the body has to be application/json");
         }
         return next(request);
     };

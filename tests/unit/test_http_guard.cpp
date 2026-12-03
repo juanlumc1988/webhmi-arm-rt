@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
 #include <nlohmann/json_fwd.hpp>
 
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +20,7 @@
 
 #include "webhmi/http/forwarded.h"
 #include "webhmi/http/middleware.h"
+#include "webhmi/http/router.h"
 #include "webhmi/http/security_headers.h"
 #include "webhmi/http/types.h"
 
@@ -30,6 +32,13 @@ using webhmi::http::Request;
 using webhmi::http::Response;
 
 namespace {
+
+// A header that has to be there, as text.
+std::string header_of(const Response& r, const char* name) {
+    const auto value = r.header(name);
+    EXPECT_TRUE(value.has_value()) << name << " is not in the answer";
+    return value ? std::string(*value) : std::string();
+}
 
 Request make(Method method, std::vector<std::pair<std::string, std::string>> headers,
              const std::string& body = "") {
@@ -152,8 +161,8 @@ TEST_F(Guard, TheListReplacesTheDefaultAndNamesAreComparedWithoutTheirCaseOrPort
 }
 
 TEST_F(Guard, EveryMethodAndPathNeedsAHost) {
-    for (Method m : {Method::kGet, Method::kHead, Method::kPost, Method::kPut, Method::kDelete,
-                     Method::kPatch, Method::kOptions}) {
+    for (const Method m : {Method::kGet, Method::kHead, Method::kPost, Method::kPut,
+                           Method::kDelete, Method::kPatch, Method::kOptions}) {
         EXPECT_EQ(status(make(m, {{"Host", "evil.example"}})), 403);
     }
 }
@@ -171,19 +180,19 @@ TEST_F(Guard, ReadsAreNotCheckedForAnOrigin) {
 
 TEST_F(Guard, AWebSocketUpgradeIsCheckedLikeAWrite) {
     for (const char* upgrade : {"websocket", "WebSocket", "h2c, websocket", "websocket , h2c"}) {
-        Request r = with_header(from_localhost(), "Upgrade", upgrade);
+        const Request r = with_header(from_localhost(), "Upgrade", upgrade);
         EXPECT_EQ(status(with_header(r, "Origin", "http://evil.example")), 403) << upgrade;
         EXPECT_EQ(code(with_header(r, "Origin", "http://evil.example")), "origin_not_allowed");
         EXPECT_EQ(status(with_header(r, "Origin", "http://localhost:8080")), 200) << upgrade;
         EXPECT_EQ(status(r), 200) << "no Origin: not a browser";
     }
     // Not an upgrade to a WebSocket: a read like any other.
-    Request other = with_header(from_localhost(), "Upgrade", "websocketx");
+    const Request other = with_header(from_localhost(), "Upgrade", "websocketx");
     EXPECT_EQ(status(with_header(other, "Origin", "http://evil.example")), 200);
 }
 
 TEST_F(Guard, AWriteMustComeFromTheOriginItWasServedFromOrFromNoBrowserAtAll) {
-    for (Method m : {Method::kPost, Method::kPut, Method::kPatch, Method::kDelete}) {
+    for (const Method m : {Method::kPost, Method::kPut, Method::kPatch, Method::kDelete}) {
         EXPECT_EQ(status(from_localhost(m)), 200) << "no Origin: a script, which has no cookie";
         EXPECT_EQ(status(with_header(from_localhost(m), "Origin", "http://localhost:8080")), 200);
         // The daemon does not know of the TLS in front of it: the scheme is not compared.
@@ -304,15 +313,15 @@ TEST_F(Guard, NoAnswerHasAnyCorsHeader) {
 TEST(SecurityHeaders, EveryResponseHasThemWhateverItIs) {
     MiddlewareChain chain;
     chain.use(webhmi::http::add_security_headers());
-    for (int status : {200, 400, 401, 403, 404, 500, 503}) {
+    for (const int status : {200, 400, 401, 403, 404, 500, 503}) {
         const Handler h =
             chain.wrap([status](const Request&) { return Response::error(status, "x", "y"); });
         const Response r = h(Request());
-        EXPECT_EQ(*r.header("Content-Security-Policy"), webhmi::http::kContentSecurityPolicy);
-        EXPECT_EQ(*r.header("X-Content-Type-Options"), "nosniff");
-        EXPECT_EQ(*r.header("Referrer-Policy"), "no-referrer");
-        EXPECT_EQ(*r.header("X-Frame-Options"), "DENY");
-        EXPECT_EQ(*r.header("Cross-Origin-Resource-Policy"), "same-origin");
+        EXPECT_EQ(header_of(r, "Content-Security-Policy"), webhmi::http::kContentSecurityPolicy);
+        EXPECT_EQ(header_of(r, "X-Content-Type-Options"), "nosniff");
+        EXPECT_EQ(header_of(r, "Referrer-Policy"), "no-referrer");
+        EXPECT_EQ(header_of(r, "X-Frame-Options"), "DENY");
+        EXPECT_EQ(header_of(r, "Cross-Origin-Resource-Policy"), "same-origin");
         EXPECT_FALSE(r.header("Strict-Transport-Security")) << "the proxy's to say";
         EXPECT_EQ(r.status, status);
     }
@@ -339,7 +348,7 @@ TEST(SecurityHeaders, OneThatTheResponseHasIsLeftAloneAndNeverRepeated) {
         return r;
     });
     const Response r = h(Request());
-    EXPECT_EQ(*r.header("X-Frame-Options"), "SAMEORIGIN");
+    EXPECT_EQ(header_of(r, "X-Frame-Options"), "SAMEORIGIN");
     int nosniff = 0;
     for (const auto& header : r.headers) {
         nosniff += webhmi::http::equals_ignore_case(header.first, "X-Content-Type-Options") ? 1 : 0;

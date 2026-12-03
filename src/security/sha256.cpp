@@ -236,9 +236,9 @@ bool pbkdf2_hmac_sha256(std::string_view password, std::string_view salt, std::u
 }
 
 bool constant_time_equal(const void* a, const void* b, std::size_t size) {
-    const volatile std::uint8_t* pa = static_cast<const volatile std::uint8_t*>(a);
-    const volatile std::uint8_t* pb = static_cast<const volatile std::uint8_t*>(b);
-    std::uint8_t difference         = 0;
+    const auto* pa          = static_cast<const volatile std::uint8_t*>(a);
+    const auto* pb          = static_cast<const volatile std::uint8_t*>(b);
+    std::uint8_t difference = 0;
     for (std::size_t i = 0; i < size; ++i) {
         difference = static_cast<std::uint8_t>(difference | (pa[i] ^ pb[i]));
     }
@@ -246,7 +246,7 @@ bool constant_time_equal(const void* a, const void* b, std::size_t size) {
 }
 
 void secure_zero(void* data, std::size_t size) {
-    volatile std::uint8_t* p = static_cast<volatile std::uint8_t*>(data);
+    auto* p = static_cast<volatile std::uint8_t*>(data);
     for (std::size_t i = 0; i < size; ++i) {
         p[i] = 0;
     }

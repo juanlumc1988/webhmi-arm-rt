@@ -48,6 +48,80 @@ std::uint32_t calibrated(std::uint64_t target_ms, const Environment& env) {
         std::clamp<std::uint64_t>(wanted, security::kMinIterations, security::kMaxIterations));
 }
 
+struct Options {
+    std::string user;
+    security::Role role        = security::Role::kViewer;
+    std::uint64_t iterations   = security::kDefaultIterations;
+    std::uint64_t calibrate_ms = 0;
+    bool from_stdin            = false;
+    bool iterations_given      = false;
+};
+
+bool takes_a_value(const std::string& name) {
+    return name == "--user" || name == "--role" || name == "--iterations" || name == "--calibrate";
+}
+
+// The value of an option that has one, into the options; false, with why on `err`, if it is not
+// one.
+bool set_option(const std::string& name, const std::string& value, Options* options,
+                std::ostream& err) {
+    if (name == "--user") {
+        options->user = value;
+    } else if (name == "--role") {
+        if (!security::parse_role(value, &options->role)) {
+            err << "webhmi-passwd: the role is viewer or operator\n";
+            return false;
+        }
+    } else if (name == "--iterations") {
+        if (!number(value, &options->iterations)) {
+            err << "webhmi-passwd: --iterations wants a number\n";
+            return false;
+        }
+        options->iterations_given = true;
+    } else if (!number(value, &options->calibrate_ms) || options->calibrate_ms == 0) {
+        err << "webhmi-passwd: --calibrate wants a number of milliseconds above 0\n";
+        return false;
+    }
+    return true;
+}
+
+// -1 to go on with what the options say, or the status of the command (--help is 0).
+int read_options(const std::vector<std::string>& args, Options* options, std::ostream& out,
+                 std::ostream& err) {
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string& a = args[i];
+        if (a == "--help" || a == "-h") {
+            out << kUsage;
+            return 0;
+        }
+        if (a == "--stdin") {
+            options->from_stdin = true;
+        } else if (!takes_a_value(a) || i + 1 >= args.size()) {
+            err << "webhmi-passwd: not understood: " << a << "\n" << kUsage;
+            return 2;
+        } else if (!set_option(a, args[++i], options, err)) {
+            return 2;
+        }
+    }
+    return -1;
+}
+
+// The password, from the standard input or from the terminal. False, with why on `err`.
+bool read_password(bool from_stdin, std::istream& in, const Environment& env, std::ostream& err,
+                   std::string* password) {
+    if (!from_stdin) {
+        return env.ask && env.ask(password, err);
+    }
+    if (!std::getline(in, *password)) {
+        err << "webhmi-passwd: no password on the standard input\n";
+        return false;
+    }
+    if (!password->empty() && password->back() == '\r') {
+        password->pop_back();
+    }
+    return true;
+}
+
 }  // namespace
 
 std::uint64_t measure_us(std::uint32_t iterations) {
@@ -62,73 +136,33 @@ std::uint64_t measure_us(std::uint32_t iterations) {
 
 int run(const std::vector<std::string>& args, std::istream& in, std::ostream& out,
         std::ostream& err, const Environment& env) {
-    std::string user;
-    security::Role role        = security::Role::kViewer;
-    std::uint64_t iterations   = security::kDefaultIterations;
-    std::uint64_t calibrate_ms = 0;
-    bool from_stdin            = false;
-    bool iterations_given      = false;
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        const std::string& a = args[i];
-        const bool has_value = i + 1 < args.size();
-        if (a == "--help" || a == "-h") {
-            out << kUsage;
-            return 0;
-        }
-        if (a == "--stdin") {
-            from_stdin = true;
-        } else if (a == "--user" && has_value) {
-            user = args[++i];
-        } else if (a == "--role" && has_value) {
-            if (!security::parse_role(args[++i], &role)) {
-                err << "webhmi-passwd: the role is viewer or operator\n";
-                return 2;
-            }
-        } else if (a == "--iterations" && has_value) {
-            if (!number(args[++i], &iterations)) {
-                err << "webhmi-passwd: --iterations wants a number\n";
-                return 2;
-            }
-            iterations_given = true;
-        } else if (a == "--calibrate" && has_value) {
-            if (!number(args[++i], &calibrate_ms) || calibrate_ms == 0) {
-                err << "webhmi-passwd: --calibrate wants a number of milliseconds above 0\n";
-                return 2;
-            }
-        } else {
-            err << "webhmi-passwd: not understood: " << a << "\n" << kUsage;
-            return 2;
-        }
+    Options options;
+    const int status = read_options(args, &options, out, err);
+    if (status >= 0) {
+        return status;
     }
-    if (!security::valid_user_name(user)) {
+    if (!security::valid_user_name(options.user)) {
         err << "webhmi-passwd: --user is needed: 1 to 32 of a-z, 0-9, '.', '_' or '-'\n";
         return 2;
     }
-    if (iterations_given && calibrate_ms != 0) {
+    if (options.iterations_given && options.calibrate_ms != 0) {
         err << "webhmi-passwd: --iterations and --calibrate are alternatives\n";
         return 2;
     }
-    if (calibrate_ms != 0) {
-        iterations = calibrated(calibrate_ms, env);
-        err << "webhmi-passwd: " << iterations << " iterations take about " << calibrate_ms
-            << " ms here\n";
+    if (options.calibrate_ms != 0) {
+        options.iterations = calibrated(options.calibrate_ms, env);
+        err << "webhmi-passwd: " << options.iterations << " iterations take about "
+            << options.calibrate_ms << " ms here\n";
     }
-    if (iterations < security::kMinIterations || iterations > security::kMaxIterations) {
+    if (options.iterations < security::kMinIterations ||
+        options.iterations > security::kMaxIterations) {
         err << "webhmi-passwd: the iterations are from " << security::kMinIterations << " to "
             << security::kMaxIterations << "\n";
         return 2;
     }
 
     std::string password;
-    if (from_stdin) {
-        if (!std::getline(in, password)) {
-            err << "webhmi-passwd: no password on the standard input\n";
-            return 1;
-        }
-        if (!password.empty() && password.back() == '\r') {
-            password.pop_back();
-        }
-    } else if (!env.ask || !env.ask(&password, err)) {
+    if (!read_password(options.from_stdin, in, env, err, &password)) {
         return 1;
     }
     if (password.size() < kMinPasswordChars || password.size() > security::kMaxPasswordBytes ||
@@ -138,12 +172,13 @@ int run(const std::vector<std::string>& args, std::istream& in, std::ostream& ou
         return 1;
     }
     security::PasswordHash hash;
-    if (!security::make_password_hash(password, static_cast<std::uint32_t>(iterations), &hash)) {
+    if (!security::make_password_hash(password, static_cast<std::uint32_t>(options.iterations),
+                                      &hash)) {
         err << "webhmi-passwd: could not make the hash (no random bytes?)\n";
         return 1;
     }
-    out << user << ':' << security::format_password_hash(hash) << ':' << security::to_string(role)
-        << '\n';
+    out << options.user << ':' << security::format_password_hash(hash) << ':'
+        << security::to_string(options.role) << '\n';
     return 0;
 }
 

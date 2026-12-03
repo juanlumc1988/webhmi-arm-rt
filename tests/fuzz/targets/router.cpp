@@ -18,7 +18,7 @@ namespace {
 
 using namespace webhmi::http;  // NOLINT(google-build-using-namespace)
 
-Response ok(const Request&) {
+Response ok(const Request& /*request*/) {
     Response r;
     r.status = 200;
     return r;

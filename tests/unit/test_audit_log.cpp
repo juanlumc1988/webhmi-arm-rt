@@ -9,15 +9,16 @@
 #include "webhmi/audit/audit_log.h"
 
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -27,6 +28,7 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include "temp_tree.h"
 #include "webhmi/http/audit.h"
@@ -145,7 +147,7 @@ AuditOptions options(bool all = false, std::size_t queue = 64) {
 }
 
 std::string file_text(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
+    const std::ifstream in(path, std::ios::binary);
     std::ostringstream out;
     out << in.rdbuf();
     return out.str();
@@ -196,18 +198,18 @@ TEST(AuditLog, WhatAClientSentCannotEndTheLineOrQuoteTheString) {
     AuditLog log(&out, options(), fixed_clock());
     ASSERT_TRUE(log.start(nullptr));
     const std::string hostile = std::string("/a\"b\\c\nd\re\tf\0g", 14) + "\xc3\xa9" + "\x7f";
-    log.record(request(http::Method::kPost, hostile, 404, "ana\",\"user\":\"root"));
+    log.record(request(http::Method::kPost, hostile, 404, R"(ana","user":"root)"));
     log.stop();
 
     const std::string text = out.text();
     EXPECT_EQ(std::count(text.begin(), text.end(), '\n'), 1) << "one record, one line";
     for (const char c : text.substr(0, text.size() - 1)) {
-        const unsigned char u = static_cast<unsigned char>(c);
+        const auto u = static_cast<unsigned char>(c);
         EXPECT_TRUE(u >= 0x20 && u < 0x7f) << "the record is printable ASCII";
     }
     const auto lines = out.lines();
     ASSERT_EQ(lines.size(), 1U);
-    EXPECT_EQ(lines[0].at("user"), "ana\",\"user\":\"root") << "a quote is data, not syntax";
+    EXPECT_EQ(lines[0].at("user"), R"(ana","user":"root)") << "a quote is data, not syntax";
     EXPECT_EQ(lines[0].count("user"), 1U);
     // What comes back is what was sent, byte for byte as Latin-1 code points.
     const std::string path = lines[0].at("path");
@@ -465,6 +467,7 @@ TEST(AuditLog, ManyThreadsRecordingAtOnceLoseNothingThatItHadRoomFor) {
     constexpr int kThreads = 8;
     constexpr int kEach    = 200;
     std::vector<std::thread> threads;
+    threads.reserve(kThreads);
     for (int t = 0; t < kThreads; ++t) {
         threads.emplace_back([&log, t] {
             for (int i = 0; i < kEach; ++i) {
@@ -510,18 +513,18 @@ RotatingFile::Options file_options(const std::filesystem::path& path, std::uint6
 }  // namespace
 
 TEST(RotatingFile, IsCreatedClosedToEverybodyButItsOwner) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     const auto path = tree.site() / "audit.log";
     RotatingFile file(file_options(path, 1000, 2));
     std::string error;
     ASSERT_TRUE(file.open(&error)) << error;
     struct stat st {};
     ASSERT_EQ(::stat(path.c_str(), &st), 0);
-    EXPECT_EQ(st.st_mode & 0777, mode_t{0600});
+    EXPECT_EQ(st.st_mode & 0777U, 0600U);
 }
 
 TEST(RotatingFile, AppendsToWhatIsThere) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     const auto path = tree.site() / "audit.log";
     testing_support::TempTree::write(tree.site(), "audit.log", "old\n");
     {
@@ -533,7 +536,7 @@ TEST(RotatingFile, AppendsToWhatIsThere) {
 }
 
 TEST(RotatingFile, ARotatedFileKeepsTheOldLinesAndTheOldestOneGoes) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     const auto path = tree.site() / "audit.log";
     RotatingFile file(file_options(path, 20, 2));
     ASSERT_TRUE(file.open(nullptr));
@@ -549,7 +552,7 @@ TEST(RotatingFile, ARotatedFileKeepsTheOldLinesAndTheOldestOneGoes) {
 }
 
 TEST(RotatingFile, ABatchBiggerThanTheFileIsStillWrittenWhole) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     const auto path = tree.site() / "audit.log";
     RotatingFile file(file_options(path, 10, 1));
     ASSERT_TRUE(file.open(nullptr));
@@ -562,7 +565,7 @@ TEST(RotatingFile, ABatchBiggerThanTheFileIsStillWrittenWhole) {
 }
 
 TEST(RotatingFile, KeepingNothingTruncatesInsteadOfGrowingForever) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     const auto path = tree.site() / "audit.log";
     RotatingFile file(file_options(path, 20, 0));
     ASSERT_TRUE(file.open(nullptr));
@@ -573,7 +576,7 @@ TEST(RotatingFile, KeepingNothingTruncatesInsteadOfGrowingForever) {
 }
 
 TEST(RotatingFile, ASizeThatWasAlreadyThereCountsTowardsTheLimit) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     const auto path = tree.site() / "audit.log";
     testing_support::TempTree::write(tree.site(), "audit.log", std::string(15, 'a') + "\n");
     RotatingFile file(file_options(path, 20, 1));
@@ -584,7 +587,7 @@ TEST(RotatingFile, ASizeThatWasAlreadyThereCountsTowardsTheLimit) {
 }
 
 TEST(RotatingFile, APathThatCannotBeWrittenIsFoundWhenItIsOpened) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     RotatingFile file(file_options(tree.site() / "missing-dir" / "audit.log", 1000, 2));
     std::string error;
     EXPECT_FALSE(file.open(&error));
@@ -592,7 +595,7 @@ TEST(RotatingFile, APathThatCannotBeWrittenIsFoundWhenItIsOpened) {
 }
 
 TEST(RotatingFile, ASymbolicLinkInThePlaceOfTheLogIsRefused) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     testing_support::TempTree::write(tree.outside(), "target", "do not touch\n");
     tree.link_in_site("audit.log", tree.outside() / "target");
     RotatingFile file(file_options(tree.site() / "audit.log", 1000, 2));
@@ -602,7 +605,7 @@ TEST(RotatingFile, ASymbolicLinkInThePlaceOfTheLogIsRefused) {
 }
 
 TEST(RotatingFile, ADirectoryInThePlaceOfTheLogIsRefused) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     std::filesystem::create_directories(tree.site() / "audit.log");
     RotatingFile file(file_options(tree.site() / "audit.log", 1000, 2));
     std::string error;
@@ -610,7 +613,7 @@ TEST(RotatingFile, ADirectoryInThePlaceOfTheLogIsRefused) {
 }
 
 TEST(RotatingFile, AWriteThatFailsIsNotTriedAgainBeforeTheRetryTimeAndThenIsDoneAfresh) {
-    testing_support::TempTree tree;
+    const testing_support::TempTree tree;
     const auto path = tree.site() / "audit.log";
     std::atomic<std::uint64_t> now{1000};
     RotatingFile file(file_options(path, 20, 1), [&now] { return now.load(); });

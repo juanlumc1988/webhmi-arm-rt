@@ -24,7 +24,7 @@ constexpr std::size_t kMaxForwardedChars = 1024;
 std::string_view trim(std::string_view s) {
     const std::size_t a = s.find_first_not_of(" \t");
     if (a == std::string_view::npos) {
-        return std::string_view();
+        return {};
     }
     return s.substr(a, s.find_last_not_of(" \t") - a + 1);
 }

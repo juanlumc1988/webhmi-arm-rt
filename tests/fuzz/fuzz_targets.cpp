@@ -4,6 +4,10 @@
 
 #include "fuzz_targets.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
 // The entry point of each target, which the build gives a name of its own for the replay.
 extern "C" {
 int webhmi_fuzz_decode(const std::uint8_t* data, std::size_t size);

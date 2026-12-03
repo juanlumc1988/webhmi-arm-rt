@@ -49,7 +49,7 @@ struct PasswordSite {
     }
 
     // The cookie of a session of "ana", an operator.
-    std::string valid_cookie() {
+    std::string valid_cookie() const {
         std::string token;
         security::SessionInfo info;
         FUZZ_CHECK(sessions->create("ana", security::Role::kOperator, &token, &info));

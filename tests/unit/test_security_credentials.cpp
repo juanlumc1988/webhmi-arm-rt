@@ -9,8 +9,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <ios>
+#include <ostream>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -142,7 +145,7 @@ TEST(Credentials, RefusesWhatIsNotAUserAndSaysWhere) {
 
 class CredentialsFile : public ::testing::Test {
 protected:
-    std::string write(const std::string& name, const std::string& text, mode_t mode) {
+    std::string write(const std::string& name, const std::string& text, unsigned int mode) {
         const std::string path = tree_.site().string() + "/" + name;
         {
             std::ofstream out(path, std::ios::binary);
@@ -168,9 +171,7 @@ TEST_F(CredentialsFile, LoadsAFileOnlyItsOwnerCanReach) {
 TEST_F(CredentialsFile, RefusesAFileOthersCanReach) {
     Credentials c;
     std::string why;
-    for (const mode_t mode :
-         {static_cast<mode_t>(0640), static_cast<mode_t>(0604), static_cast<mode_t>(0660),
-          static_cast<mode_t>(0644), static_cast<mode_t>(0602)}) {
+    for (const unsigned int mode : {0640U, 0604U, 0660U, 0644U, 0602U}) {
         const std::string path = write("open", line("ana", good_hash(), "viewer"), mode);
         EXPECT_FALSE(Credentials::load_file(path, &c, &why)) << std::oct << mode;
         EXPECT_NE(why.find("chmod 600"), std::string::npos) << why;
@@ -273,7 +274,7 @@ TEST(WebhmiPasswd, CalibratesTheIterationsToTheMachine) {
 TEST(WebhmiPasswd, RefusesWhatIsWrongWithoutWritingALine) {
     std::string out;
     std::string err;
-    const auto rc = [&](std::vector<std::string> args, const std::string& input) {
+    const auto rc = [&](const std::vector<std::string>& args, const std::string& input) {
         return run(args, input, &out, &err);
     };
     EXPECT_EQ(rc({"--stdin"}, "a long enough password\n"), 2) << "no user";

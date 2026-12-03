@@ -93,7 +93,7 @@ public:
 
     // `admit` decides on each upgrade (the application's chain of middleware: who may connect); a
     // null one admits all. `clock` is for tests.
-    explicit Hub(const HubOptions& options, Admit admit = Admit(), Clock clock = Clock());
+    explicit Hub(HubOptions options, Admit admit = Admit(), Clock clock = Clock());
 
     // ---- http::IWsHandler
     http::WsAdmission admit(const http::Request& request) override;

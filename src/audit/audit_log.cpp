@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <ctime>
 #include <deque>
 #include <exception>
@@ -52,7 +51,7 @@ void append_string(std::string* out, std::string_view text) {
     static const char kHex[] = "0123456789abcdef";
     out->push_back('"');
     for (const char ch : text) {
-        const unsigned char c = static_cast<unsigned char>(ch);
+        const auto c = static_cast<unsigned char>(ch);
         if (c == '"' || c == '\\') {
             out->push_back('\\');
             out->push_back(ch);
@@ -69,7 +68,7 @@ void append_string(std::string* out, std::string_view text) {
 
 std::string iso_time(std::int64_t ms) {
     const std::int64_t clamped = ms < 0 ? 0 : ms;
-    const std::time_t seconds  = static_cast<std::time_t>(clamped / 1000);
+    const auto seconds         = static_cast<std::time_t>(clamped / 1000);
     std::tm parts{};
     ::gmtime_r(&seconds, &parts);
     char buffer[48];
@@ -80,8 +79,8 @@ std::string iso_time(std::int64_t ms) {
 }
 
 std::string head(std::uint64_t seq, std::int64_t time_ms, const char* type) {
-    return "{\"seq\":" + std::to_string(seq) + ",\"ts\":\"" + iso_time(time_ms) + "\",\"type\":\"" +
-           type + "\"";
+    return R"({"seq":)" + std::to_string(seq) + R"(,"ts":")" + iso_time(time_ms) + R"(","type":")" +
+           type + '"';
 }
 
 // What is recorded of a request when only the changes are.
@@ -107,8 +106,8 @@ bool is_change_or_refusal(const http::AuditEvent& e) {
 
 // ---- RotatingFile -------------------------------------------------------------------------
 
-RotatingFile::RotatingFile(const Options& options, Clock clock)
-    : options_(options), clock_(clock ? std::move(clock) : Clock(steady_ms)) {}
+RotatingFile::RotatingFile(Options options, Clock clock)
+    : options_(std::move(options)), clock_(clock ? std::move(clock) : Clock(steady_ms)) {}
 
 RotatingFile::~RotatingFile() {
     close_locked();
@@ -136,7 +135,8 @@ bool RotatingFile::open_locked(std::string* error) {
     fd_ = ::open(options_.path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW,
                  S_IRUSR | S_IWUSR);
     if (fd_ < 0) {
-        return fail("cannot open the audit log " + options_.path + ": " + std::strerror(errno));
+        return fail("cannot open the audit log " + options_.path + ": " +
+                    std::error_code(errno, std::generic_category()).message());
     }
     struct stat st {};
     if (::fstat(fd_, &st) != 0 || !S_ISREG(st.st_mode)) {
@@ -203,7 +203,7 @@ bool RotatingFile::write(std::string_view lines) {
     }
     std::size_t done = 0;
     while (done < lines.size()) {
-        const ssize_t n = ::write(fd_, lines.data() + done, lines.size() - done);
+        const auto n = ::write(fd_, lines.data() + done, lines.size() - done);
         if (n < 0) {
             if (errno == EINTR) {
                 continue;
@@ -339,7 +339,7 @@ void AuditLog::run() {
     }
 }
 
-std::string AuditLog::format(const Item& item, std::uint64_t seq) const {
+std::string AuditLog::format(const Item& item, std::uint64_t seq) {
     std::string line;
     if (item.kind == Item::Kind::kRequest) {
         const http::AuditEvent& e = item.request;
@@ -370,8 +370,7 @@ std::string AuditLog::format(const Item& item, std::uint64_t seq) const {
     return line;
 }
 
-std::string AuditLog::format_gap(std::uint64_t dropped, std::int64_t time_ms,
-                                 std::uint64_t seq) const {
+std::string AuditLog::format_gap(std::uint64_t dropped, std::int64_t time_ms, std::uint64_t seq) {
     return head(seq, time_ms, "gap") + ",\"dropped\":" + std::to_string(dropped) + "}\n";
 }
 

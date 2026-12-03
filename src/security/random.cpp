@@ -50,7 +50,7 @@ bool fill_from_urandom(std::uint8_t* out, std::size_t size) {
     }
     bool ok = true;
     while (size > 0) {
-        const ssize_t got = ::read(fd, out, size);
+        const auto got = ::read(fd, out, size);
         if (got < 0 && errno == EINTR) {
             continue;
         }

@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -41,6 +42,7 @@
 #include "webhmi/platform/fake_os_resources.h"
 #include "webhmi/platform/os_resources.h"
 #include "webhmi/security/password.h"
+#include "webhmi/security/role.h"
 #include "ws_client.h"
 
 using nlohmann::json;
@@ -271,7 +273,7 @@ namespace {
 
 // A credentials file with two users, whose passwords are "ana-password-1" and "bob-password-1",
 // made with the least work the format allows so that the tests do not wait for the hash.
-std::string write_credentials(const TempTree& tree, mode_t mode = 0600) {
+std::string write_credentials(const TempTree& tree, unsigned int mode = 0600U) {
     const auto line = [](const char* user, const char* password, const char* role) {
         webhmi::security::PasswordHash hash;
         EXPECT_TRUE(webhmi::security::make_password_hash(password, 100000, &hash));
@@ -663,7 +665,7 @@ TEST(Daemon, PasswordModeNeedsUsableCredentialsOrItDoesNotStart) {
     EXPECT_FALSE(starts(options, &error));
     EXPECT_NE(error.find("missing"), std::string::npos) << error;
 
-    options.auth.credentials_file = write_credentials(tree, 0644);
+    options.auth.credentials_file = write_credentials(tree, 0644U);
     EXPECT_FALSE(starts(options, &error)) << "a file that others can read";
     EXPECT_NE(error.find("credentials"), std::string::npos) << error;
 
@@ -689,7 +691,7 @@ std::vector<json> audit_lines(const std::filesystem::path& path) {
 }
 
 std::string whole_file(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
+    const std::ifstream in(path, std::ios::binary);
     std::ostringstream out;
     out << in.rdbuf();
     return out.str();
@@ -701,6 +703,29 @@ config::Config audited_config(const TempTree& tree) {
     options.auth.credentials_file = write_fake_credentials(tree);
     options.audit.path            = (tree.site() / "audit.log").string();
     return options;
+}
+
+}  // namespace
+
+namespace {
+
+// What the record of a login, a refusal, a read and a logout has to say (see the test).
+void expect_login_record(const std::vector<json>& lines) {
+    ASSERT_EQ(lines.size(), 4U) << "the GET that was served is not a change, so it is not here";
+    EXPECT_EQ(lines[0].at("path"), "/api/v1/status");
+    EXPECT_EQ(lines[0].at("status"), 401);
+    EXPECT_EQ(lines[0].at("user"), "");
+    EXPECT_EQ(lines[1].at("path"), "/api/v1/auth/login");
+    EXPECT_EQ(lines[1].at("status"), 401);
+    EXPECT_EQ(lines[1].at("user"), "") << "who was refused is nobody";
+    EXPECT_EQ(lines[2].at("path"), "/api/v1/auth/login");
+    EXPECT_EQ(lines[2].at("status"), 200);
+    EXPECT_EQ(lines[2].at("user"), "ana") << "the login names the session it made";
+    EXPECT_EQ(lines[3].at("path"), "/api/v1/auth/logout");
+    EXPECT_EQ(lines[3].at("user"), "ana") << "and the session found by its cookie";
+    for (const json& line : lines) {
+        EXPECT_EQ(line.at("addr"), "127.0.0.1");
+    }
 }
 
 }  // namespace
@@ -727,22 +752,7 @@ TEST(Daemon, TheRecordSaysWhoLoggedInWhoWasRefusedAndNeverWhatTheyTyped) {
     EXPECT_EQ(http_exchange(port, "POST", "/api/v1/auth/logout", cookie).status, 200);
     daemon.stop();  // what was accepted is written before stop() returns
 
-    const auto lines = audit_lines(tree.site() / "audit.log");
-    ASSERT_EQ(lines.size(), 4U) << "the GET that was served is not a change, so it is not here";
-    EXPECT_EQ(lines[0].at("path"), "/api/v1/status");
-    EXPECT_EQ(lines[0].at("status"), 401);
-    EXPECT_EQ(lines[0].at("user"), "");
-    EXPECT_EQ(lines[1].at("path"), "/api/v1/auth/login");
-    EXPECT_EQ(lines[1].at("status"), 401);
-    EXPECT_EQ(lines[1].at("user"), "") << "who was refused is nobody";
-    EXPECT_EQ(lines[2].at("path"), "/api/v1/auth/login");
-    EXPECT_EQ(lines[2].at("status"), 200);
-    EXPECT_EQ(lines[2].at("user"), "ana") << "the login names the session it made";
-    EXPECT_EQ(lines[3].at("path"), "/api/v1/auth/logout");
-    EXPECT_EQ(lines[3].at("user"), "ana") << "and the session found by its cookie";
-    for (const json& line : lines) {
-        EXPECT_EQ(line.at("addr"), "127.0.0.1");
-    }
+    expect_login_record(audit_lines(tree.site() / "audit.log"));
 
     const std::string text = whole_file(tree.site() / "audit.log");
     EXPECT_EQ(text.find("ana-password-1"), std::string::npos);
@@ -797,6 +807,50 @@ json status_when(std::uint16_t port, const std::string& cookie, const char* fiel
     return status;
 }
 
+// Waits for a status that the daemon sees as current.
+bool wait_for_rt(std::uint16_t port, const std::string& cookie) {
+    for (int i = 0; i < 200; ++i) {
+        const json s = json::parse(http_exchange(port, "GET", "/api/v1/status", cookie).body);
+        if (s["rt"]["state"] == "ok") {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
+// What the record says of the five requests to the command endpoint and the three commands that
+// got to the route (see the test).
+void expect_command_record(const std::vector<json>& lines) {
+    std::vector<json> commands;
+    std::vector<json> posts;
+    for (const json& line : lines) {
+        if (line.at("type") == "command") {
+            commands.push_back(line);
+        } else if (line.at("path") == "/api/v1/commands") {
+            posts.push_back(line);
+        }
+    }
+    // The three that reached the route: no RT side, queued, refused by the contract.
+    ASSERT_EQ(commands.size(), 3U);
+    EXPECT_EQ(commands[0].at("result"), "rt_unavailable");
+    EXPECT_EQ(commands[1].at("result"), "queued");
+    EXPECT_EQ(commands[1].at("user"), "ana");
+    EXPECT_EQ(commands[1].at("cmd"), "set_mode");
+    EXPECT_EQ(commands[1].at("arg"), 2);
+    EXPECT_EQ(commands[1].at("id"), 1);
+    EXPECT_EQ(commands[1].at("addr"), "127.0.0.1");
+    EXPECT_EQ(commands[2].at("result"), "invalid");
+    // And the requests, with the ones that never got there.
+    ASSERT_EQ(posts.size(), 5U);
+    EXPECT_EQ(posts[0].at("status"), 401);
+    EXPECT_EQ(posts[0].at("user"), "");
+    EXPECT_EQ(posts[1].at("status"), 403);
+    EXPECT_EQ(posts[1].at("user"), "bob") << "the refusal of a role says whose it was";
+    EXPECT_EQ(posts[3].at("status"), 202);
+    EXPECT_EQ(posts[3].at("user"), "ana");
+}
+
 }  // namespace
 
 TEST(Daemon, AnOperatorCommandReachesTheRtSideAndIsInTheRecordAndAViewerOrNobodyIsRefused) {
@@ -835,17 +889,7 @@ TEST(Daemon, AnOperatorCommandReachesTheRtSideAndIsInTheRecordAndAViewerOrNobody
 
     {
         const LiveRt rt(options.bridge.region);
-        // Wait for a status the daemon sees as current.
-        const json before = status_when(port, operator_cookie, "cycle_count", -2);
-        (void)before;
-        for (int i = 0; i < 200; ++i) {
-            const json s =
-                json::parse(http_exchange(port, "GET", "/api/v1/status", operator_cookie).body);
-            if (s["rt"]["state"] == "ok") {
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
+        EXPECT_TRUE(wait_for_rt(port, operator_cookie)) << "the daemon never saw a current status";
 
         const auto sent =
             http_exchange(port, "POST", "/api/v1/commands", operator_cookie + kJson, command);
@@ -862,40 +906,13 @@ TEST(Daemon, AnOperatorCommandReachesTheRtSideAndIsInTheRecordAndAViewerOrNobody
     }
     daemon.stop();
 
-    const auto lines = audit_lines(tree.site() / "audit.log");
-    std::vector<json> commands;
-    std::vector<json> posts;
-    for (const json& line : lines) {
-        if (line.at("type") == "command") {
-            commands.push_back(line);
-        } else if (line.at("path") == "/api/v1/commands") {
-            posts.push_back(line);
-        }
-    }
-    // The three that reached the route: no RT side, queued, refused by the contract.
-    ASSERT_EQ(commands.size(), 3U);
-    EXPECT_EQ(commands[0].at("result"), "rt_unavailable");
-    EXPECT_EQ(commands[1].at("result"), "queued");
-    EXPECT_EQ(commands[1].at("user"), "ana");
-    EXPECT_EQ(commands[1].at("cmd"), "set_mode");
-    EXPECT_EQ(commands[1].at("arg"), 2);
-    EXPECT_EQ(commands[1].at("id"), 1);
-    EXPECT_EQ(commands[1].at("addr"), "127.0.0.1");
-    EXPECT_EQ(commands[2].at("result"), "invalid");
-    // And the requests, with the ones that never got there.
-    ASSERT_EQ(posts.size(), 5U);
-    EXPECT_EQ(posts[0].at("status"), 401);
-    EXPECT_EQ(posts[0].at("user"), "");
-    EXPECT_EQ(posts[1].at("status"), 403);
-    EXPECT_EQ(posts[1].at("user"), "bob") << "the refusal of a role says whose it was";
-    EXPECT_EQ(posts[3].at("status"), 202);
-    EXPECT_EQ(posts[3].at("user"), "ana");
+    expect_command_record(audit_lines(tree.site() / "audit.log"));
 }
 
 TEST(Daemon, WithoutAuthenticationTheCommandEndpointIsOpenToTheLoopbackOnly) {
     // auth.mode none is only allowed on a loopback address (the existing rule); here the point is
     // that the command route is registered and works the same in that mode.
-    config::Config options = local_config();
+    const config::Config options = local_config();
     Daemon daemon;
     std::string error;
     ASSERT_TRUE(daemon.start(options, &error)) << error;
@@ -954,7 +971,7 @@ TEST(Daemon, BehindAProxyTheRecordHasTheClientAndNotTheProxy) {
 
 TEST(Daemon, WithoutAPathNoRecordIsKept) {
     const TempTree tree;
-    config::Config options = local_config();
+    const config::Config options = local_config();
     ASSERT_TRUE(options.audit.path.empty());
     Daemon daemon;
     std::string error;

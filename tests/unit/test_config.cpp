@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
+#include <nlohmann/json_fwd.hpp>
 
 #include <gtest/gtest.h>
 
@@ -497,27 +498,32 @@ TEST(ConfigServerExposure, ASeverThatIsNotOnTheLoopbackNamesItsHostsAndAsksForAL
     }
     for (const char* listen : {"0.0.0.0", "::", "10.1.2.3", "192.168.0.7", "hmi.example",
                                "128.0.0.1", "localhost.example", "::ffff:10.0.0.1"}) {
-        const std::string server = std::string("\"listen\":\"") + listen + "\"";
-        const LoadResult open    = load_file("{\"server\":{" + server + "}}");
+        const std::string server = std::string(R"("listen":")") + listen + "\"";
+        const LoadResult open    = load_file(R"({"server":{)" + server + "}}");
         ASSERT_FALSE(open.ok()) << listen;
         EXPECT_TRUE(has_problem_at(open, "server.allowed_hosts")) << describe(open);
         EXPECT_TRUE(has_problem_at(open, "auth.mode")) << describe(open);
 
         const LoadResult no_login =
-            load_file("{\"server\":{" + server + ",\"allowed_hosts\":[\"hmi.example\"]}}");
+            load_file(R"({"server":{)" + server + R"(,"allowed_hosts":["hmi.example"]}})");
         EXPECT_FALSE(no_login.ok()) << listen << ": mode none, exposed";
         EXPECT_TRUE(has_problem_at(no_login, "auth.mode")) << describe(no_login);
         EXPECT_FALSE(has_problem_at(no_login, "server.allowed_hosts")) << describe(no_login);
 
-        const LoadResult no_hosts =
-            load_file("{\"server\":{" + server + "},\"auth\":{" + users + "}}");
+        std::string no_hosts_doc = R"({"server":{)" + server;
+        no_hosts_doc += R"(},"auth":{)";
+        no_hosts_doc += users;
+        no_hosts_doc += "}}";
+        const LoadResult no_hosts = load_file(no_hosts_doc);
         EXPECT_FALSE(no_hosts.ok()) << listen << ": nobody says which names are served";
         EXPECT_TRUE(has_problem_at(no_hosts, "server.allowed_hosts")) << describe(no_hosts);
         EXPECT_FALSE(has_problem_at(no_hosts, "auth.mode")) << describe(no_hosts);
 
-        const LoadResult both =
-            load_file("{\"server\":{" + server +
-                      ",\"allowed_hosts\":[\"hmi.example\"]},\"auth\":{" + users + "}}");
+        std::string both_doc = R"({"server":{)" + server;
+        both_doc += R"(,"allowed_hosts":["hmi.example"]},"auth":{)";
+        both_doc += users;
+        both_doc += "}}";
+        const LoadResult both = load_file(both_doc);
         EXPECT_TRUE(both.ok()) << listen << describe(both);
     }
 }

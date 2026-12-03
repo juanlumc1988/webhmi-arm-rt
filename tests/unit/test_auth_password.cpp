@@ -23,13 +23,13 @@
 #include "webhmi/api/fake_bridge.h"
 #include "webhmi/api/routes.h"
 #include "webhmi/http/auth.h"
-#include "webhmi/http/cookie.h"
 #include "webhmi/http/middleware.h"
 #include "webhmi/http/router.h"
 #include "webhmi/http/types.h"
 #include "webhmi/security/credentials.h"
 #include "webhmi/security/login.h"
 #include "webhmi/security/password.h"
+#include "webhmi/security/role.h"
 #include "webhmi/security/session.h"
 
 namespace webhmi {
@@ -40,6 +40,13 @@ using http::Request;
 using http::Response;
 using nlohmann::json;
 using security::Role;
+
+// A header that has to be there, as text.
+std::string header_of(const Response& r, const char* name) {
+    const auto value = r.header(name);
+    EXPECT_TRUE(value.has_value()) << name << " is not in the answer";
+    return value ? std::string(*value) : std::string();
+}
 
 std::string fake_hash() {
     return "pbkdf2-sha256$100000$" + std::string(22, 'A') + "$" + std::string(43, 'A');
@@ -101,7 +108,7 @@ protected:
         if (r.status != 200) {
             return "";
         }
-        const std::string set = std::string(*r.header("Set-Cookie"));
+        const std::string set = header_of(r, "Set-Cookie");
         return set.substr(0, set.find(';'));
     }
 
@@ -166,7 +173,7 @@ TEST_F(PasswordChain, EverythingUnderApiNeedsASessionExceptTheLoginAndTheProbe) 
 }
 
 TEST_F(PasswordChain, EveryPathOfTheApiDocumentNeedsASessionExceptTheOpenOnes) {
-    std::ifstream in(std::string(WEBHMI_SOURCE_DIR) + "/docs/api/openapi.json");
+    const std::ifstream in(std::string(WEBHMI_SOURCE_DIR) + "/docs/api/openapi.json");
     ASSERT_TRUE(in.good());
     std::stringstream text;
     text << in.rdbuf();
@@ -207,12 +214,12 @@ TEST_F(PasswordChain, LoginGivesACookieAndTheCookieOpensTheApi) {
     EXPECT_EQ(body["idle_timeout_s"], 900);
     EXPECT_EQ(login.body.find("ana-password"), std::string::npos)
         << "nothing of the password comes back";
-    const std::string set = std::string(*login.header("Set-Cookie"));
+    const std::string set = header_of(login, "Set-Cookie");
     EXPECT_EQ(set.rfind("webhmi_session=", 0), 0U);
     EXPECT_NE(set.find("HttpOnly"), std::string::npos);
     EXPECT_NE(set.find("SameSite=Strict"), std::string::npos);
     EXPECT_NE(set.find("Secure"), std::string::npos);
-    EXPECT_NE(login.header("Cache-Control")->find("no-store"), std::string_view::npos);
+    EXPECT_NE(header_of(login, "Cache-Control").find("no-store"), std::string::npos);
     EXPECT_EQ(body.dump().find(set.substr(15, 43)), std::string::npos)
         << "the token is not in the body";
 
@@ -233,11 +240,11 @@ TEST_F(PlainHttpChain, TheCookieHasNoSecureWhenTheConfigurationSaysSo) {
     const Response login = send(Method::kPost, "/api/v1/auth/login", "",
                                 R"({"user":"ana","password":"ana-password"})");
     ASSERT_EQ(login.status, 200);
-    const std::string set = std::string(*login.header("Set-Cookie"));
+    const std::string set = header_of(login, "Set-Cookie");
     EXPECT_EQ(set.find("Secure"), std::string::npos) << set;
     EXPECT_NE(set.find("HttpOnly"), std::string::npos);
-    EXPECT_EQ(std::string(*send(Method::kPost, "/api/v1/auth/logout", set.substr(0, set.find(';')))
-                               .header("Set-Cookie"))
+    EXPECT_EQ(header_of(send(Method::kPost, "/api/v1/auth/logout", set.substr(0, set.find(';'))),
+                        "Set-Cookie")
                   .find("Secure"),
               std::string::npos);
 }
@@ -247,7 +254,7 @@ TEST_F(PasswordChain, LogoutEndsTheSessionAndClearsTheCookie) {
     ASSERT_FALSE(cookie.empty());
     const Response out = send(Method::kPost, "/api/v1/auth/logout", cookie);
     EXPECT_EQ(out.status, 200);
-    EXPECT_EQ(std::string(*out.header("Set-Cookie")).rfind("webhmi_session=; Max-Age=0", 0), 0U);
+    EXPECT_EQ(header_of(out, "Set-Cookie").rfind("webhmi_session=; Max-Age=0", 0), 0U);
     EXPECT_EQ(send(Method::kGet, "/api/v1/status", cookie).status, 401)
         << "the token is dead on the server";
     EXPECT_EQ(sessions_->size(), 0U);
@@ -277,7 +284,7 @@ TEST_F(PasswordChain, AViewerThatIsRefusedIsNamedForTheRecordButNotInTheAnswer) 
     Request request;
     request.method = Method::kPost;
     request.path   = "/api/v1/commands";
-    request.headers.push_back({"Cookie", cookie});
+    request.headers.emplace_back("Cookie", cookie);
     const http::AuthResult result = authenticator_->check(request);
     EXPECT_EQ(result.outcome, http::AuthResult::Outcome::kForbidden);
     EXPECT_EQ(result.identity.user, "bob");
@@ -320,7 +327,7 @@ TEST_F(PasswordChain, FiveFailuresFromOneClientAre429WithRetryAfterAndNoMoreWork
     const Response r = send(Method::kPost, "/api/v1/auth/login", "",
                             R"({"user":"ana","password":"ana-password"})");
     EXPECT_EQ(r.status, 429);
-    EXPECT_EQ(*r.header("Retry-After"), "1");
+    EXPECT_EQ(header_of(r, "Retry-After"), "1");
     EXPECT_EQ(checks, 5) << "the sixth cost nothing";
     EXPECT_EQ(send(Method::kPost, "/api/v1/auth/login", "",
                    R"({"user":"ana","password":"ana-password"})", "10.0.0.9")
@@ -346,7 +353,7 @@ TEST_F(PasswordChain, AnotherLoginWhileOneIsBeingCheckedIs503WithRetryAfter) {
     const Response r = send(Method::kPost, "/api/v1/auth/login", "",
                             R"({"user":"bob","password":"bob-password"})", "10.0.0.2");
     EXPECT_EQ(r.status, 503);
-    EXPECT_EQ(*r.header("Retry-After"), "1");
+    EXPECT_EQ(header_of(r, "Retry-After"), "1");
     release.set_value();
     slow.join();
 }

@@ -18,6 +18,7 @@
 #include "webhmi/api/bridge_reader.h"
 #include "webhmi/api/fake_bridge.h"
 #include "webhmi/audit/audit_log.h"
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/contract.h"
 #include "webhmi/http/router.h"
 #include "webhmi/http/types.h"
@@ -99,7 +100,7 @@ TEST_F(ApiCommands, AValidCommandIsQueuedAndTheAnswerHasItsId) {
     EXPECT_EQ(json::parse(r.body).at("id"), 1);
     EXPECT_EQ(header_of(r, "Cache-Control"), "no-store");
 
-    ASSERT_EQ(bridge_.sent_commands().size(), 1u);
+    ASSERT_EQ(bridge_.sent_commands().size(), 1U);
     EXPECT_EQ(bridge_.sent_commands()[0].type, CommandType::kSetMode);
     EXPECT_EQ(bridge_.sent_commands()[0].argument, 2);
 }
@@ -110,7 +111,7 @@ TEST_F(ApiCommands, EveryTypeOfTheContractCanBeSentAndTheArgumentIsOptional) {
     EXPECT_EQ(post(R"({"type":"reset_counters"})").status, 202);
     EXPECT_EQ(post(R"({"type":"set_mode","argument":0})").status, 202);
     EXPECT_EQ(post(R"({"type":"set_mode","argument":3})").status, 202);
-    EXPECT_EQ(bridge_.sent_commands().size(), 5u);
+    EXPECT_EQ(bridge_.sent_commands().size(), 5U);
 }
 
 TEST_F(ApiCommands, TheIdsOfTheCommandsAreTheOnesTheBridgeGave) {
@@ -178,9 +179,9 @@ TEST_F(ApiCommands, ADuplicateKeyTakesTheLastAsJsonDoes) {
 
 TEST_F(ApiCommands, AnUnknownKeyIsNamedButNotEchoedBeyondALimit) {  // 200 bytes fit the body limit
     const std::string key(200, 'k');
-    const Response r = post("{\"type\":\"nop\",\"" + key + "\":1}");
+    const Response r = post(R"({"type":"nop",")" + key + R"(":1})");
     EXPECT_EQ(r.status, 400);
-    EXPECT_LT(r.body.size(), 300u);
+    EXPECT_LT(r.body.size(), 300U);
 }
 
 TEST_F(ApiCommands, ABodyOverTheLimitIsRefusedBeforeItIsRead) {
@@ -197,7 +198,7 @@ TEST_F(ApiCommands, ABodyOverTheLimitIsRefusedBeforeItIsRead) {
 }
 
 TEST_F(ApiCommands, WithNoRtSideThereIsNoCommandAndNothingIsQueued) {
-    BridgeSnapshot gone;  // not connected
+    const BridgeSnapshot gone{};  // not connected
     bridge_.set(gone);
     const Response r = post(R"({"type":"nop"})");
     EXPECT_EQ(r.status, 503);
@@ -222,7 +223,7 @@ TEST_F(ApiCommands, AStatusThatIsStaleIsAnRtSideThatIsNotRunning) {
     const Response r = post(R"({"type":"nop"})");
     EXPECT_EQ(r.status, 503);
     EXPECT_EQ(code_of(r), "rt_unavailable");
-    EXPECT_EQ(bridge_.sent_commands().size(), 1u);
+    EXPECT_EQ(bridge_.sent_commands().size(), 1U);
 }
 
 TEST_F(ApiCommands, AFullQueueSaysToTryAgainSoon) {
@@ -258,17 +259,17 @@ TEST_F(ApiCommands, EveryCommandIsRecordedWithWhoAskedAndWhatCameOfIt) {
     post(R"({"type":"set_mode","argument":9})");
 
     const std::vector<CommandAudit> got = sink_.commands();
-    ASSERT_EQ(got.size(), 4u);
+    ASSERT_EQ(got.size(), 4U);
     EXPECT_EQ(got[0].user, "ana");
     EXPECT_EQ(got[0].remote_address, "10.0.0.7");
     EXPECT_EQ(got[0].type, "set_mode");
     EXPECT_EQ(got[0].argument, 2);
-    EXPECT_EQ(got[0].id, 1u);
+    EXPECT_EQ(got[0].id, 1U);
     EXPECT_EQ(got[0].result, "queued");
     EXPECT_EQ(got[1].type, "reset_counters");
     EXPECT_EQ(got[1].result, "queue_full");
     EXPECT_EQ(got[2].result, "rt_unavailable");
-    EXPECT_EQ(got[2].id, 0u);
+    EXPECT_EQ(got[2].id, 0U);
     EXPECT_EQ(got[3].result, "invalid");
     EXPECT_EQ(got[3].argument, 9);
 }

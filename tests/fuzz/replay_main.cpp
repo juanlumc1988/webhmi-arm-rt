@@ -15,8 +15,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "fuzz_targets.h"
@@ -29,7 +31,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     const fs::path root = argv[1];
-    std::vector<std::string> wanted(argv + 2, argv + argc);
+    const std::vector<std::string> wanted(argv + 2, argv + argc);
 
     int failures      = 0;
     std::size_t total = 0;

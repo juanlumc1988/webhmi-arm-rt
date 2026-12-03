@@ -20,8 +20,8 @@
 namespace webhmi {
 namespace telemetry {
 
-Hub::Hub(const HubOptions& options, Admit admit, Clock clock)
-    : options_(options), admit_(std::move(admit)),
+Hub::Hub(HubOptions options, Admit admit, Clock clock)
+    : options_(std::move(options)), admit_(std::move(admit)),
       clock_(clock ? std::move(clock) : Clock([] { return std::chrono::steady_clock::now(); })) {}
 
 http::WsAdmission Hub::admit(const http::Request& request) {

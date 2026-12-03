@@ -15,6 +15,7 @@
 #include "webhmi/http/cookie.h"
 #include "webhmi/http/forwarded.h"
 #include "webhmi/http/guard.h"
+#include "webhmi/http/middleware.h"
 #include "webhmi/http/types.h"
 #include "webhmi/net/address.h"
 
@@ -71,12 +72,12 @@ void guard(webhmi::fuzz::Input* in) {
     const std::uint8_t which = in->byte();
     // Each header is given or not, once or twice, so that what a client repeats is tried too.
     for (const char* name : {"Host", "Origin", "Content-Type", "Upgrade"}) {
-        const std::uint8_t times = static_cast<std::uint8_t>(in->byte() % 3);
+        const auto times = static_cast<std::uint8_t>(in->byte() % 3);
         for (std::uint8_t i = 0; i < times; ++i) {
             request.headers.emplace_back(name, in->str(80));
         }
     }
-    if (which & 1U) {
+    if ((which & 1U) != 0U) {
         request.body = "{}";
     }
 
@@ -91,7 +92,9 @@ void guard(webhmi::fuzz::Input* in) {
         hosts += equals_ignore_case(h.first, "Host") ? 1U : 0U;
     }
     FUZZ_CHECK(hosts == 1);
-    const std::string host = lower(std::string(*request.header("Host")));
+    const auto host_header = request.header("Host");
+    FUZZ_CHECK(host_header.has_value());
+    const std::string host = lower(std::string(*host_header));
     FUZZ_CHECK(host.compare(0, 11, "hmi.example") == 0);
     FUZZ_CHECK(host.size() == 11 || host[11] == ':');
     // And what could change something came from this site or one that is allowed.

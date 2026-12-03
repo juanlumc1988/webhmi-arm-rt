@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "webhmi/security/random.h"
+#include "webhmi/security/role.h"
 #include "webhmi/security/sha256.h"
 
 namespace webhmi {

@@ -16,6 +16,7 @@
 
 #include "webhmi/security/credentials.h"
 #include "webhmi/security/password.h"
+#include "webhmi/security/role.h"
 
 namespace webhmi {
 namespace security {
@@ -208,6 +209,7 @@ TEST(SessionStore, AliveDoesNotCountAsUseAndTouchDoes) {
 TEST(SessionStore, ManyThreadsMakeAndUseSessionsWithoutBreakingTheLimit) {
     SessionStore store(config(1000, 10000, 4));
     std::vector<std::thread> threads;
+    threads.reserve(6);
     std::atomic<bool> broken{false};
     for (int t = 0; t < 6; ++t) {
         threads.emplace_back([&, t] {

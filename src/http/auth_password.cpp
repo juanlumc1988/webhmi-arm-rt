@@ -4,8 +4,10 @@
 
 #include "webhmi/http/auth_password.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "webhmi/http/auth.h"
 #include "webhmi/http/cookie.h"
@@ -45,15 +47,10 @@ Access access_for(Method method, std::string_view path) {
         return access;
     }
     const bool read = method == Method::kGet || method == Method::kHead;
-    if (method == Method::kPost && path == kLogin) {
+    if ((method == Method::kPost && path == kLogin) || (read && path == kHealth)) {
         access.open = true;
         access.need = security::Role::kViewer;
-    } else if (read && path == kHealth) {
-        access.open = true;
-        access.need = security::Role::kViewer;
-    } else if (method == Method::kPost && path == kLogout) {
-        access.need = security::Role::kViewer;
-    } else if (read) {
+    } else if ((method == Method::kPost && path == kLogout) || read) {
         access.need = security::Role::kViewer;
     }
     return access;

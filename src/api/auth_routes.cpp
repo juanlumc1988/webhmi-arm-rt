@@ -7,7 +7,6 @@
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
 #include <nlohmann/json_fwd.hpp>
 
-#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -89,7 +88,7 @@ bool register_auth_routes(http::Router* router, security::LoginService* login,
                  std::string password;
                  if (!parse_login(request.body, &user, &password)) {
                      return refused(400, "invalid_request",
-                                    "the body is {\"user\": \"...\", \"password\": \"...\"}");
+                                    R"(the body is {"user": "...", "password": "..."})");
                  }
                  const security::LoginResult result =
                      login->login(user, password, request.remote_address);
