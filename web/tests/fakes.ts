@@ -6,6 +6,9 @@
 
 import { vi } from 'vitest';
 
+import { statusFor } from '../mock/server.mjs';
+import type { Session } from '../src/api/types';
+
 export const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -38,3 +41,39 @@ export function stubApi(handler: Handler) {
 
 /** A request that never ends until it is aborted. */
 export const hang = (): Promise<Response> => new Promise<Response>(() => {});
+
+/** What a daemon without a login says of who is asking: the operator role, for everyone. */
+export const NO_LOGIN: Session = { auth: 'none', idle_timeout_s: 0, role: 'operator', user: '' };
+
+/** The session of a login as `user`, with `role`. */
+export const SIGNED_IN = (user = 'ana', role: 'viewer' | 'operator' = 'operator'): Session => ({
+  auth: 'password',
+  idle_timeout_s: 900,
+  role,
+  user,
+});
+
+/**
+ * A daemon that answers the questions of the page (who is asking, the status, the versions), and
+ * 404 to the rest. `overrides` answers first, by path.
+ */
+export function answer(overrides: Record<string, Handler> = {}, session: unknown = NO_LOGIN): Handler {
+  return (path) => {
+    const own = overrides[path];
+    if (own !== undefined) {
+      return own(path);
+    }
+    switch (path) {
+      case 'auth/session':
+        return json(session);
+      case 'status':
+        return json(statusFor('ok', 10_000));
+      case 'version':
+        return json({ api: 'v1', bridge: { major: 1, minor: 0 }, version: '1.2.3' });
+      case 'health':
+        return json({ status: 'ok' });
+      default:
+        return apiError(404, 'not_found', 'no such resource');
+    }
+  };
+}

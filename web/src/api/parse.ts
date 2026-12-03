@@ -3,7 +3,16 @@
 // real-time workloads.
 
 import { ApiError } from './types';
-import type { HealthResponse, RtState, RtStatus, StatusResponse, Telemetry, VersionResponse } from './types';
+import type {
+  CommandAccepted,
+  HealthResponse,
+  RtState,
+  RtStatus,
+  Session,
+  StatusResponse,
+  Telemetry,
+  VersionResponse,
+} from './types';
 
 // The boundary. What the daemon sends is checked against what the contract says
 // before any of it is used: an object with exactly the documented keys (the document
@@ -114,4 +123,40 @@ export function parseHealth(value: Json): HealthResponse {
     fail('$.status', 'is not "ok"');
   }
   return { status: 'ok' };
+}
+
+export function parseSession(value: Json): Session {
+  const top = object(value, '$', ['user', 'role', 'auth', 'idle_timeout_s']);
+  if (typeof top['user'] !== 'string') {
+    fail('$.user', 'is not a string');
+  }
+  if (top['role'] !== 'viewer' && top['role'] !== 'operator') {
+    fail('$.role', 'is not viewer or operator');
+  }
+  if (top['auth'] !== 'none' && top['auth'] !== 'password') {
+    fail('$.auth', 'is not none or password');
+  }
+  return {
+    user: top['user'] as string,
+    role: top['role'] as Session['role'],
+    auth: top['auth'] as Session['auth'],
+    idle_timeout_s: count(top['idle_timeout_s'], '$.idle_timeout_s'),
+  };
+}
+
+export function parseLoggedOut(value: Json): true {
+  const top = object(value, '$', ['logged_out']);
+  if (top['logged_out'] !== true) {
+    fail('$.logged_out', 'is not true');
+  }
+  return true;
+}
+
+export function parseCommandAccepted(value: Json): CommandAccepted {
+  const top = object(value, '$', ['id']);
+  const id = count(top['id'], '$.id');
+  if (id < 1 || id > 4294967295) {
+    fail('$.id', 'is not an id from 1 to 2^32-1');
+  }
+  return { id };
 }

@@ -178,7 +178,7 @@ jobs:
             sudo apt-get install -y g++-${{ matrix.toolchain }} qemu-user
           fi
 
-      - name: Build the daemon and the simulator
+      - name: Build the daemon, the simulator and the tool of passwords
         run: |
           toolchain=""
           if [ -n "${{ matrix.toolchain }}" ]; then
@@ -187,7 +187,7 @@ jobs:
           cmake -S . -B build -G Ninja $toolchain \
                 -DCMAKE_BUILD_TYPE=RelWithDebInfo \
                 -DWEBHMI_BUILD_TESTS=OFF -DWEBHMI_WERROR=ON
-          cmake --build build --target webhmid webhmi-rt-sim -j
+          cmake --build build --target webhmid webhmi-rt-sim webhmi-passwd -j
 
       - uses: actions/setup-node@v4
         with:
@@ -210,7 +210,8 @@ jobs:
         run: |
           npm run e2e -- --slow ${{ matrix.slow }} \
               --daemon "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmid" \
-              --rt-sim "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmi-rt-sim"
+              --rt-sim "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmi-rt-sim" \
+              --passwd "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmi-passwd"
 
   asan-ubsan:
     name: asan + ubsan

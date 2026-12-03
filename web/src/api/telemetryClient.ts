@@ -19,6 +19,7 @@
 // It keeps what a page needs to show: the latest frame, a short history of each signal, and how
 // many frames arrived, were missed (the jump in `seq`) and were dropped by the real-time side.
 
+import { notifyUnauthorized } from './client';
 import { parseServerMessage, pingMessage } from './telemetry';
 import type { TelemetryFrame } from './telemetry';
 
@@ -76,7 +77,8 @@ export const PONG_WITHIN_MS = 5000;
 export const HISTORY_LENGTH = 60;
 
 /** Close codes after which trying again is no use: the daemon refused what this page says. */
-const FATAL_CLOSES = new Set([1007, 1008]);
+const POLICY_CLOSE = 1008;
+const FATAL_CLOSES = new Set([1007, POLICY_CLOSE]);
 /** Errors the daemon says about a message this page sent, after which it closes. */
 const FATAL_ERRORS = new Set(['bad_json', 'bad_message', 'unsupported_version']);
 const TRY_AGAIN_LATER = 1013;
@@ -312,6 +314,10 @@ export class TelemetryConnection {
     }
     if (this.fatal || FATAL_CLOSES.has(code)) {
       this.running = false;
+      if (code === POLICY_CLOSE) {
+        // The daemon ends a WebSocket with its session (1008): the page asks whether it has one.
+        notifyUnauthorized();
+      }
       this.set({
         phase: 'failed',
         retryAt: null,
