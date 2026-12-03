@@ -39,7 +39,8 @@ constexpr int kMaxJsonDepthForTests = 8;
 
 TEST(Config, EverySettingCanBeOverridden) {
     const LoadResult r = load_file(R"({
-        "server": { "listen": "10.1.2.3", "port": 1, "threads": 3, "max_connections": 30,
+        "server": { "listen": "127.0.0.2", "port": 1, "allowed_hosts": ["hmi.example", "10.0.0.5"],
+                    "trust_forwarded_for": true, "threads": 3, "max_connections": 30,
                     "max_body_bytes": 1000, "read_timeout_ms": 11, "write_timeout_ms": 12,
                     "idle_timeout_ms": 13 },
         "bridge": { "region": "/rt-2", "stale_after_ms": 500 },
@@ -55,7 +56,9 @@ TEST(Config, EverySettingCanBeOverridden) {
     })");
     ASSERT_TRUE(r.ok()) << describe(r);
     const Config& c = r.config;
-    EXPECT_EQ(c.server.listen, "10.1.2.3");
+    EXPECT_EQ(c.server.listen, "127.0.0.2");
+    EXPECT_EQ(c.server.allowed_hosts, (std::vector<std::string>{"hmi.example", "10.0.0.5"}));
+    EXPECT_TRUE(c.server.trust_forwarded_for);
     EXPECT_EQ(c.server.port, 1);
     EXPECT_EQ(c.server.threads, 3U);
     EXPECT_EQ(c.server.max_connections, 30U);
@@ -274,6 +277,10 @@ TEST(ConfigKeys, EverySettingRefusesTheWrongType) {
         {"server", "read_timeout_ms", "1.5"},
         {"server", "write_timeout_ms", "\"x\""},
         {"server", "idle_timeout_ms", "-1"},
+        {"server", "allowed_hosts", "\"localhost\""},
+        {"server", "allowed_hosts", "[1]"},
+        {"server", "trust_forwarded_for", "\"yes\""},
+        {"server", "trust_forwarded_for", "0"},
         {"bridge", "region", "1"},
         {"bridge", "stale_after_ms", "\"1\""},
         {"frontend", "static_dir", "[]"},
@@ -459,7 +466,7 @@ TEST(ConfigRanges, TheCpuListHasNoDuplicatesAndNothingBeyondTheLimit) {
 TEST(ConfigRanges, TheStringsAreChecked) {
     EXPECT_FALSE(load_file(with("server", "listen", "\"\"")).ok());
     EXPECT_TRUE(load_file(with("server", "listen", "\"::1\"")).ok());
-    EXPECT_TRUE(load_file(with("server", "listen", "\"host.example\"")).ok());
+    EXPECT_TRUE(load_file(with("server", "listen", "\"localhost\"")).ok());
     EXPECT_FALSE(load_file(with("server", "listen", "\"" + std::string(256, 'a') + "\"")).ok());
     EXPECT_FALSE(load_file(with("server", "listen", "\"a\\u0000b\"")).ok()) << "a NUL";
 
@@ -480,6 +487,59 @@ TEST(ConfigRanges, TheStringsAreChecked) {
     }
     EXPECT_TRUE(load_file(with("auth", "mode", "\"basic-2\"")).ok())
         << "a name is a name: whether that mode exists is for the daemon to say at start-up";
+}
+
+TEST(ConfigServerExposure, ASeverThatIsNotOnTheLoopbackNamesItsHostsAndAsksForALogin) {
+    const std::string users = R"("mode":"password","credentials_file":"/etc/webhmi/users")";
+    for (const char* listen : {"127.0.0.1", "127.9.9.9", "::1", "localhost", "LocalHost"}) {
+        EXPECT_TRUE(load_file(with("server", "listen", std::string("\"") + listen + "\"")).ok())
+            << listen << " needs no hosts and no login";
+    }
+    for (const char* listen : {"0.0.0.0", "::", "10.1.2.3", "192.168.0.7", "hmi.example",
+                               "128.0.0.1", "localhost.example", "::ffff:10.0.0.1"}) {
+        const std::string server = std::string("\"listen\":\"") + listen + "\"";
+        const LoadResult open    = load_file("{\"server\":{" + server + "}}");
+        ASSERT_FALSE(open.ok()) << listen;
+        EXPECT_TRUE(has_problem_at(open, "server.allowed_hosts")) << describe(open);
+        EXPECT_TRUE(has_problem_at(open, "auth.mode")) << describe(open);
+
+        const LoadResult no_login =
+            load_file("{\"server\":{" + server + ",\"allowed_hosts\":[\"hmi.example\"]}}");
+        EXPECT_FALSE(no_login.ok()) << listen << ": mode none, exposed";
+        EXPECT_TRUE(has_problem_at(no_login, "auth.mode")) << describe(no_login);
+        EXPECT_FALSE(has_problem_at(no_login, "server.allowed_hosts")) << describe(no_login);
+
+        const LoadResult no_hosts =
+            load_file("{\"server\":{" + server + "},\"auth\":{" + users + "}}");
+        EXPECT_FALSE(no_hosts.ok()) << listen << ": nobody says which names are served";
+        EXPECT_TRUE(has_problem_at(no_hosts, "server.allowed_hosts")) << describe(no_hosts);
+        EXPECT_FALSE(has_problem_at(no_hosts, "auth.mode")) << describe(no_hosts);
+
+        const LoadResult both =
+            load_file("{\"server\":{" + server +
+                      ",\"allowed_hosts\":[\"hmi.example\"]},\"auth\":{" + users + "}}");
+        EXPECT_TRUE(both.ok()) << listen << describe(both);
+    }
+}
+
+TEST(ConfigServerExposure, AHostIsALowerCaseNameOrAnAddressWithoutAPort) {
+    for (const char* host : {"hmi", "hmi.example", "10.0.0.5", "::1", "fe80::1", "a-b.c", "x1"}) {
+        EXPECT_TRUE(
+            load_file(with("server", "allowed_hosts", std::string("[\"") + host + "\"]")).ok())
+            << host;
+    }
+    for (const char* host : {"", "HMI", "hmi:8080", "[::1]", "hmi.example/", "hmi example", ".hmi",
+                             "hmi.", "-hmi", "a..b", "http://hmi", "hm\\u00e9", "::FFFF:1.2.3.4"}) {
+        const LoadResult r =
+            load_file(with("server", "allowed_hosts", std::string("[\"") + host + "\"]"));
+        EXPECT_FALSE(r.ok()) << "'" << host << "'";
+        EXPECT_TRUE(has_problem_at(r, "server.allowed_hosts[0]")) << describe(r);
+    }
+    std::string many = "[";
+    for (int i = 0; i < 17; ++i) {
+        many += std::string(i == 0 ? "" : ",") + "\"h" + std::to_string(i) + "\"";
+    }
+    EXPECT_FALSE(load_file(with("server", "allowed_hosts", many + "]")).ok()) << "17 names";
 }
 
 TEST(ConfigAuth, PasswordModeNeedsItsFileAndTheOtherModesDoNotTakeOne) {

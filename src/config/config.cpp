@@ -20,6 +20,7 @@
 #include "strict_json.h"
 #include "webhmi/bridge/shm_region.h"
 #include "webhmi/config/profiles.h"
+#include "webhmi/net/address.h"
 
 namespace webhmi {
 namespace config {
@@ -224,6 +225,8 @@ void read_server(const json& v, ServerSettings* s, std::vector<Diagnostic>* prob
     r.read_number("read_timeout_ms", &s->read_timeout_ms);
     r.read_number("write_timeout_ms", &s->write_timeout_ms);
     r.read_number("idle_timeout_ms", &s->idle_timeout_ms);
+    r.read_strings("allowed_hosts", &s->allowed_hosts);
+    r.read_bool("trust_forwarded_for", &s->trust_forwarded_for);
     r.finish();
 }
 
@@ -418,6 +421,49 @@ bool is_origin(const std::string& s) {
     return true;
 }
 
+// A name that a Host can have: lower case letters, digits, '-' and '.', or an IP literal (an IPv6
+// one without brackets). Compared in lower case, so one that is not is a setting that never
+// matches.
+bool is_host_name(const std::string& s) {
+    if (s.empty() || s.size() > 253) {
+        return false;
+    }
+    if (net::is_ip_literal(s)) {
+        // IPv6 in capitals would not match what is compared.
+        return std::none_of(s.begin(), s.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+    }
+    const auto ok = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+    };
+    return std::all_of(s.begin(), s.end(), ok) && s.front() != '.' && s.front() != '-' &&
+           s.back() != '.' && s.back() != '-' && s.find("..") == std::string::npos;
+}
+
+// What decides whom the server answers: the names it is for, and the one rule that keeps it from
+// being exposed with nobody asking who comes (docs/adr/0008, section 5).
+void validate_hosts(const ServerSettings& s, const AuthSettings& a, Checker* check) {
+    if (s.allowed_hosts.size() > 16) {
+        check->fail("server.allowed_hosts", "has more than 16 names");
+    }
+    for (std::size_t i = 0; i < s.allowed_hosts.size(); ++i) {
+        if (!is_host_name(s.allowed_hosts[i])) {
+            check->fail("server.allowed_hosts[" + std::to_string(i) + "]",
+                        "must be a host name in lower case, or an IP address, without a port");
+        }
+    }
+    const bool loopback = net::is_loopback_name(s.listen);
+    if (!loopback && s.allowed_hosts.empty()) {
+        check->fail("server.allowed_hosts",
+                    "is needed when server.listen is not the loopback: the names the clients use "
+                    "to reach this server");
+    }
+    if (!loopback && a.mode == "none") {
+        check->fail("auth.mode",
+                    "none is only for a server that listens on the loopback: use password, or "
+                    "server.listen 127.0.0.1 behind a proxy that asks who comes");
+    }
+}
+
 void validate_auth(const AuthSettings& a, Checker* check) {
     if (a.credentials_file.size() > 4096 || a.credentials_file.find('\0') != std::string::npos) {
         check->fail("auth.credentials_file", "must be a path of at most 4096 characters");
@@ -515,6 +561,7 @@ std::vector<Diagnostic> validate(const Config& c) {
     check.range("server.read_timeout_ms", c.server.read_timeout_ms, 1, 600000);
     check.range("server.write_timeout_ms", c.server.write_timeout_ms, 1, 600000);
     check.range("server.idle_timeout_ms", c.server.idle_timeout_ms, 0, 600000);
+    validate_hosts(c.server, c.auth, &check);
 
     if (!bridge::SharedRegion::valid_name(c.bridge.region.c_str()) ||
         c.bridge.region.find('\0') != std::string::npos) {
@@ -656,7 +703,9 @@ std::string to_json(const Config& c) {
                         {"max_body_bytes", c.server.max_body_bytes},
                         {"read_timeout_ms", c.server.read_timeout_ms},
                         {"write_timeout_ms", c.server.write_timeout_ms},
-                        {"idle_timeout_ms", c.server.idle_timeout_ms}};
+                        {"idle_timeout_ms", c.server.idle_timeout_ms},
+                        {"allowed_hosts", c.server.allowed_hosts},
+                        {"trust_forwarded_for", c.server.trust_forwarded_for}};
     doc["bridge"]    = {{"region", c.bridge.region}, {"stale_after_ms", c.bridge.stale_after_ms}};
     doc["frontend"]  = {{"static_dir", c.frontend.static_dir}};
     doc["auth"]      = {{"mode", c.auth.mode},

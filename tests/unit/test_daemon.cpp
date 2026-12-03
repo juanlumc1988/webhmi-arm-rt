@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -282,6 +283,8 @@ std::string write_credentials(const TempTree& tree, mode_t mode = 0600) {
     return path;
 }
 
+const char* const kJson = "Content-Type: application/json\r\n";
+
 std::string login_body(const char* user, const char* password) {
     return json{{"user", user}, {"password", password}}.dump();
 }
@@ -321,12 +324,12 @@ TEST(Daemon, InPasswordModeTheApiNeedsASessionAndThePageDoesNot) {
     EXPECT_EQ(http_exchange(port, "POST", "/api/v1/auth/logout").status, 401);
 
     const auto wrong =
-        http_exchange(port, "POST", "/api/v1/auth/login", "", login_body("ana", "not-it"));
+        http_exchange(port, "POST", "/api/v1/auth/login", kJson, login_body("ana", "not-it"));
     EXPECT_EQ(wrong.status, 401) << wrong.raw;
     EXPECT_EQ(wrong.header("Set-Cookie"), "<absent>");
 
-    const auto ana =
-        http_exchange(port, "POST", "/api/v1/auth/login", "", login_body("ana", "ana-password-1"));
+    const auto ana = http_exchange(port, "POST", "/api/v1/auth/login", kJson,
+                                   login_body("ana", "ana-password-1"));
     ASSERT_EQ(ana.status, 200) << ana.raw;
     const std::string cookie = cookie_header(ana);
     ASSERT_FALSE(cookie.empty()) << ana.raw;
@@ -345,8 +348,8 @@ TEST(Daemon, InPasswordModeTheApiNeedsASessionAndThePageDoesNot) {
     EXPECT_EQ(http_exchange(port, "GET", "/api/v1/status", cookie).status, 401)
         << "a cookie that logged out is of no use";
 
-    const auto bob =
-        http_exchange(port, "POST", "/api/v1/auth/login", "", login_body("bob", "bob-password-1"));
+    const auto bob = http_exchange(port, "POST", "/api/v1/auth/login", kJson,
+                                   login_body("bob", "bob-password-1"));
     ASSERT_EQ(bob.status, 200) << bob.raw;
     EXPECT_EQ(
         json::parse(
@@ -358,6 +361,210 @@ TEST(Daemon, InPasswordModeTheApiNeedsASessionAndThePageDoesNot) {
         EXPECT_EQ(line.find("password-1"), std::string::npos) << line;
         EXPECT_EQ(line.find("pbkdf2"), std::string::npos) << line;
     }
+}
+
+namespace {
+
+// The users of a file, with hashes that are only of the right shape: for the tests that put a
+// quick check of the password in the place of the real one.
+std::string write_fake_credentials(const TempTree& tree) {
+    const std::string hash =
+        "pbkdf2-sha256$100000$" + std::string(22, 'A') + "$" + std::string(43, 'A');
+    TempTree::write(tree.outside(), "credentials", "ana:" + hash + ":operator\n");
+    const std::string path = (tree.outside() / "credentials").string();
+    EXPECT_EQ(::chmod(path.c_str(), 0600), 0);
+    return path;
+}
+
+Daemon::Dependencies quick_passwords() {
+    Daemon::Dependencies dependencies;
+    dependencies.verify_password = [](std::string_view password,
+                                      const webhmi::security::PasswordHash&) {
+        return password == "ana-password-1";
+    };
+    return dependencies;
+}
+
+// A request as it is written on the wire, so that a test chooses every header, Host included.
+webhmi::testing_support::HttpResult raw(std::uint16_t port, const std::string& request_line,
+                                        const std::string& headers = "Host: localhost\r\n",
+                                        const std::string& body    = "") {
+    webhmi::testing_support::TcpClient client;
+    if (!client.connect_to(port)) {
+        return {};
+    }
+    std::string text = request_line + " HTTP/1.1\r\n" + headers + "Connection: close\r\n";
+    if (!body.empty()) {
+        text += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+    }
+    text += "\r\n" + body;
+    if (!client.send_all(text)) {
+        return {};
+    }
+    return webhmi::testing_support::parse_response(client.read_until_close(3000));
+}
+
+const char* const kJsonHeaders = "Host: localhost\r\nContent-Type: application/json\r\n";
+
+}  // namespace
+
+TEST(Daemon, EveryAnswerHasTheSecurityHeadersAndNoneAllowsAnotherSite) {
+    const TempTree tree;
+    tree.write_site("index.html", "<html>hmi</html>");
+    config::Config options        = local_config();
+    options.frontend.static_dir   = tree.site().string();
+    options.auth.mode             = "password";
+    options.auth.credentials_file = write_fake_credentials(tree);
+    Daemon daemon(quick_passwords());
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+
+    const struct {
+        const char* line;
+        const char* headers;
+        int status;
+    } requests[] = {
+        {"GET /api/v1/health", "Host: localhost\r\n", 200},     // the API
+        {"GET /api/v1/status", "Host: localhost\r\n", 401},     // refused by the login
+        {"POST /api/v1/health", "Host: localhost\r\n", 401},    // ... for any method
+        {"GET /", "Host: localhost\r\n", 200},                  // the page
+        {"GET /nothing.js", "Host: localhost\r\n", 404},        // a page that is not there
+        {"GET /api/v1/%zz", "Host: localhost\r\n", 401},        // an API path: login first
+        {"GET /api/v1/status", "Host: evil.example\r\n", 403},  // refused by the Host check
+        {"OPTIONS /api/v1/status",                              // a preflight
+         "Host: localhost\r\nOrigin: http://evil.example\r\n"
+         "Access-Control-Request-Method: POST\r\n",
+         403},
+        {"GET /api/v1/health", "Host: localhost\r\nContent-Length: 0\r\nX-A: b\r\n", 200},
+    };
+    for (const auto& r : requests) {
+        const auto answer = raw(daemon.port(), r.line, r.headers);
+        ASSERT_TRUE(answer.parsed) << r.line;
+        EXPECT_EQ(answer.status, r.status) << r.line << "\n" << answer.raw;
+        EXPECT_NE(answer.header("Content-Security-Policy").find("default-src 'none'"),
+                  std::string::npos)
+            << r.line << " " << answer.status;
+        EXPECT_EQ(answer.header("X-Content-Type-Options"), "nosniff") << r.line;
+        EXPECT_EQ(answer.header("X-Frame-Options"), "DENY") << r.line;
+        EXPECT_EQ(answer.header("Referrer-Policy"), "no-referrer") << r.line;
+        EXPECT_EQ(answer.header("Cross-Origin-Resource-Policy"), "same-origin") << r.line;
+        EXPECT_EQ(answer.header("Strict-Transport-Security"), "<absent>") << r.line;
+        for (const auto& h : answer.headers) {
+            EXPECT_FALSE(webhmi::http::equals_ignore_case(h.first.substr(0, 15), "Access-Control-"))
+                << r.line << ": " << h.first;
+        }
+    }
+}
+
+TEST(Daemon, ARequestMadeForAnotherSiteIsRefusedBeforeAnyLoginIsLookedAt) {
+    const TempTree tree;
+    tree.write_site("index.html", "<html>hmi</html>");
+    config::Config options        = local_config();
+    options.frontend.static_dir   = tree.site().string();
+    options.auth.mode             = "password";
+    options.auth.credentials_file = write_fake_credentials(tree);
+    Daemon daemon(quick_passwords());
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    const std::uint16_t port = daemon.port();
+    const std::string login  = login_body("ana", "ana-password-1");
+
+    // DNS rebinding: the page of another name that points at this address.
+    for (const char* path : {"/", "/api/v1/health", "/api/v1/auth/session"}) {
+        const auto r = raw(port, std::string("GET ") + path, "Host: rebind.example:8080\r\n");
+        EXPECT_EQ(r.status, 403) << path;
+        EXPECT_NE(r.body.find("host_not_allowed"), std::string::npos) << r.body;
+    }
+    // A form or a script of another site, with the right password and no matter what.
+    const auto foreign = raw(port, "POST /api/v1/auth/login",
+                             std::string(kJsonHeaders) + "Origin: http://evil.example\r\n", login);
+    EXPECT_EQ(foreign.status, 403) << foreign.raw;
+    EXPECT_NE(foreign.body.find("origin_not_allowed"), std::string::npos);
+    EXPECT_EQ(foreign.header("Set-Cookie"), "<absent>");
+    EXPECT_EQ(
+        raw(port, "POST /api/v1/auth/login", std::string(kJsonHeaders) + "Origin: null\r\n", login)
+            .status,
+        403);
+    // A form cannot say it is JSON.
+    const auto form =
+        raw(port, "POST /api/v1/auth/login",
+            "Host: localhost\r\nContent-Type: application/x-www-form-urlencoded\r\n", login);
+    EXPECT_EQ(form.status, 415) << form.raw;
+    EXPECT_EQ(raw(port, "POST /api/v1/auth/login", "Host: localhost\r\n", login).status, 415);
+    // The page itself, and a script that is not a browser, are let through.
+    const auto own = raw(port, "POST /api/v1/auth/login",
+                         std::string(kJsonHeaders) + "Origin: http://localhost\r\n", login);
+    EXPECT_EQ(own.status, 200) << own.raw;
+    EXPECT_EQ(raw(port, "POST /api/v1/auth/login", kJsonHeaders, login).status, 200);
+
+    // A WebSocket from a page of another site, whose browser would send the cookie.
+    const auto upgrade = raw(port, "GET /api/v1/telemetry",
+                             "Host: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                             "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                             "Sec-WebSocket-Version: 13\r\nOrigin: http://evil.example\r\n");
+    EXPECT_EQ(upgrade.status, 403) << upgrade.raw;
+}
+
+TEST(Daemon, TheNamesAndOriginsOfTheConfigurationAreTheOnesServed) {
+    config::Config options       = local_config();
+    options.server.allowed_hosts = {"hmi.example"};
+    options.auth.allowed_origins = {"https://hmi.example"};
+    Daemon daemon;
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    const std::uint16_t port = daemon.port();
+    EXPECT_EQ(raw(port, "GET /api/v1/health", "Host: hmi.example\r\n").status, 200);
+    EXPECT_EQ(raw(port, "GET /api/v1/health", "Host: localhost\r\n").status, 403)
+        << "a list replaces the default one";
+    EXPECT_EQ(raw(port, "POST /api/v1/auth/logout",
+                  "Host: hmi.example\r\nOrigin: https://hmi.example\r\n")
+                  .status,
+              404)
+        << "the origin passes the guard (there is no such route in mode none)";
+    EXPECT_EQ(raw(port, "POST /api/v1/auth/logout",
+                  "Host: hmi.example\r\nOrigin: https://other.example\r\n")
+                  .status,
+              403);
+}
+
+namespace {
+
+// Five wrong passwords from `forwarded_for`, then one more, as a client behind the proxy.
+int sixth_login_status(bool trust, const std::string& first_client,
+                       const std::string& sixth_client) {
+    const TempTree tree;
+    config::Config options             = local_config();
+    options.auth.mode                  = "password";
+    options.auth.credentials_file      = write_fake_credentials(tree);
+    options.server.trust_forwarded_for = trust;
+    Daemon daemon(quick_passwords());
+    std::string error;
+    EXPECT_TRUE(daemon.start(options, &error)) << error;
+    const std::string wrong = login_body("ana", "not-it");
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_EQ(raw(daemon.port(), "POST /api/v1/auth/login",
+                      std::string(kJsonHeaders) + "X-Forwarded-For: " + first_client + "\r\n",
+                      wrong)
+                      .status,
+                  401);
+    }
+    return raw(daemon.port(), "POST /api/v1/auth/login",
+               std::string(kJsonHeaders) + "X-Forwarded-For: " + sixth_client + "\r\n",
+               login_body("ana", "ana-password-1"))
+        .status;
+}
+
+}  // namespace
+
+TEST(Daemon, BehindAProxyTheThrottleCountsTheClientAndNotTheProxy) {
+    // Trusted: another client is another count, and what the client wrote first does not matter.
+    EXPECT_EQ(sixth_login_status(true, "203.0.113.1", "203.0.113.1"), 429);
+    EXPECT_EQ(sixth_login_status(true, "203.0.113.1", "203.0.113.2"), 200);
+    EXPECT_EQ(sixth_login_status(true, "6.6.6.6, 203.0.113.1", "7.7.7.7, 203.0.113.1"), 429)
+        << "the first entry is the client's to write";
+    EXPECT_EQ(sixth_login_status(true, "203.0.113.1", "6.6.6.6, 203.0.113.2"), 200);
+    // Not trusted (the default): the header is only a header, and all the clients are one.
+    EXPECT_EQ(sixth_login_status(false, "203.0.113.1", "203.0.113.2"), 429);
 }
 
 TEST(Daemon, WithoutLoginTheSessionRouteSaysSoAndNothingElseOfTheAuthExists) {
@@ -373,7 +580,7 @@ TEST(Daemon, WithoutLoginTheSessionRouteSaysSoAndNothingElseOfTheAuthExists) {
     EXPECT_EQ(body["user"], "");
     EXPECT_EQ(body["role"], "operator") << "the anonymous role is what every request has";
     EXPECT_EQ(body["idle_timeout_s"], 0);
-    EXPECT_EQ(http_exchange(daemon.port(), "POST", "/api/v1/auth/login", "",
+    EXPECT_EQ(http_exchange(daemon.port(), "POST", "/api/v1/auth/login", kJson,
                             login_body("ana", "ana-password-1"))
                   .status,
               404)

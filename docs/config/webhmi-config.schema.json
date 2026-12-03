@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "webhmi configuration",
-  "description": "The configuration file of the web side. Every key is optional: the profile named by `profile` (shared if none) supplies what the file does not say, and an object given for a section changes only the keys it contains. This schema is for editors; the program's own validation is authoritative and also checks what a schema cannot say (the threads and WebSockets must not exceed the connections, a CPU may not be listed twice, a memory limit is 0 or enough for the stacks of the threads, the region name's characters). Point an editor at it with a top-level \"$schema\" key, which the program accepts and ignores.",
+  "description": "The configuration file of the web side. Every key is optional: the profile named by `profile` (shared if none) supplies what the file does not say, and an object given for a section changes only the keys it contains. This schema is for editors; the program's own validation is authoritative and also checks what a schema cannot say (the threads and WebSockets must not exceed the connections, a CPU may not be listed twice, a memory limit is 0 or enough for the stacks of the threads, the region name's characters, that a server that does not listen on the loopback names its hosts and asks for a login). Point an editor at it with a top-level \"$schema\" key, which the program accepts and ignores.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -22,7 +22,9 @@
         "max_body_bytes": { "type": "integer", "minimum": 0, "maximum": 16777216, "description": "Larger request bodies are refused with 413." },
         "read_timeout_ms": { "type": "integer", "minimum": 1, "maximum": 600000 },
         "write_timeout_ms": { "type": "integer", "minimum": 1, "maximum": 600000 },
-        "idle_timeout_ms": { "type": "integer", "minimum": 0, "maximum": 600000, "description": "How long a connection may sit between requests; 0 closes it after each response." }
+        "idle_timeout_ms": { "type": "integer", "minimum": 0, "maximum": 600000, "description": "How long a connection may sit between requests; 0 closes it after each response." },
+        "allowed_hosts": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 253 }, "description": "The names a request's Host may have, in lower case and without a port; any other is refused with 403. Empty: localhost, 127.0.0.1 and ::1. Needed when `listen` is not the loopback." },
+        "trust_forwarded_for": { "type": "boolean", "description": "Behind a proxy on this machine: take the client's address from the last X-Forwarded-For entry, when the connection comes from the loopback." }
       }
     },
     "bridge": {

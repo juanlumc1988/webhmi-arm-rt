@@ -34,6 +34,8 @@ add_executable(webhmi_unit_tests
     unit/test_deploy_units.cpp
     unit/test_http_fake_server.cpp
     unit/test_http_cookie.cpp
+    unit/test_http_guard.cpp
+    unit/test_net_address.cpp
     unit/test_http_router.cpp
     unit/test_http_types.cpp
     unit/test_latency_stats.cpp

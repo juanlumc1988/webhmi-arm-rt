@@ -77,6 +77,10 @@ public:
         Log log;
         AuthFactory auth_factory = http::make_authenticator;
 
+        // How a password is checked against its hash. Empty is the real check, which costs
+        // seconds on a small core; the tests of what surrounds the check put a quick one.
+        security::LoginService::Verify verify_password;
+
         // What puts the resource settings into effect on the process. Null applies none: the
         // tests of the daemon in a process of their own use that, or a fake; the program passes
         // the real one. It is not owned, and must outlive the daemon.

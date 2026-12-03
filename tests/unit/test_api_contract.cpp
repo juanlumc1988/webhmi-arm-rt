@@ -53,6 +53,7 @@
 #include "webhmi/http/auth.h"
 #include "webhmi/http/auth_password.h"
 #include "webhmi/http/cookie.h"
+#include "webhmi/http/guard.h"
 #include "webhmi/http/middleware.h"
 #include "webhmi/http/router.h"
 #include "webhmi/http/types.h"
@@ -195,6 +196,7 @@ protected:
         authenticator_ = std::make_unique<webhmi::http::PasswordAuthenticator>(sessions_.get());
         ASSERT_TRUE(
             register_auth_routes(&router_, login_.get(), sessions_.get(), AuthRoutesConfig()));
+        chain_.use(webhmi::http::guard_requests(webhmi::http::GuardConfig()));
         chain_.use(webhmi::http::authenticate(authenticator_.get()));
         handler_ = chain_.wrap([this](const Request& r) { return router_.dispatch(r); });
     }
@@ -253,13 +255,21 @@ protected:
         return post("/api/v1/auth/login", Json{{"user", user}, {"password", password}}.dump(),
                     from);
     }
-    Response via_chain(Method method, const std::string& path, const std::string& cookie) const {
+    Response via_chain(Method method, const std::string& path, const std::string& cookie,
+                       const std::string& host = "localhost:8080",
+                       const std::vector<std::pair<std::string, std::string>>& more = {},
+                       const std::string& body                                      = "") const {
         Request r;
         r.method         = method;
         r.path           = path;
+        r.body           = body;
         r.remote_address = "10.0.0.1";
+        r.headers.emplace_back("Host", host);
         if (!cookie.empty()) {
             r.headers.emplace_back("Cookie", cookie);
+        }
+        for (const auto& h : more) {
+            r.headers.push_back(h);
         }
         return handler_(r);
     }
@@ -437,20 +447,23 @@ TEST_F(ApiContract, EveryDocumentedResponseIsOneTheseTestsExercise) {
     for (const auto& r : spec()["components"]["responses"].items()) {
         components.insert(r.key());
     }
-    const std::set<std::string> expected = {"NotFound", "MethodNotAllowed", "BadRequest",
-                                            "Unauthorized", "InternalError"};
+    const std::set<std::string> expected = {"NotFound",     "MethodNotAllowed",     "BadRequest",
+                                            "Forbidden",    "UnsupportedMediaType", "Unauthorized",
+                                            "InternalError"};
     EXPECT_EQ(components, expected);
 
-    // 401 is the authenticator's, in front of every operation that needs a session; the other
-    // codes of the login are its own.
-    const std::set<std::string> read                        = {"200", "401", "405", "500"};
+    // 403 is the Host and Origin check, in front of everything; 401 the authenticator's, in front
+    // of every operation that needs a session; 415 is for an operation that takes a body, and the
+    // other codes of the login are its own.
+    const std::set<std::string> read                        = {"200", "401", "403", "405", "500"};
     const std::map<std::string, std::set<std::string>> want = {
-        {"GET /api/v1/health", {"200", "405", "500"}},
+        {"GET /api/v1/health", {"200", "403", "405", "500"}},
         {"GET /api/v1/version", read},
         {"GET /api/v1/status", read},
         {"GET /api/v1/auth/session", read},
         {"POST /api/v1/auth/logout", read},
-        {"POST /api/v1/auth/login", {"200", "400", "401", "405", "413", "429", "500", "503"}}};
+        {"POST /api/v1/auth/login",
+         {"200", "400", "401", "403", "405", "413", "415", "429", "500", "503"}}};
     std::set<std::string> seen;
     for (const Operation& op : operations()) {
         std::set<std::string> codes;
@@ -747,6 +760,47 @@ TEST_F(ApiContract, TheLoginRequestSchemaIsWhatTheServerTakes) {
     }
     EXPECT_EQ(post("/api/v1/auth/login", "{not json").status, 400);
     EXPECT_EQ(post("/api/v1/auth/login", "").status, 400);
+}
+
+TEST_F(ApiContract, AnOtherHostOrSiteOrTypeOfBodyIsRefusedAsDocumented) {
+    const Response in = login("ana", kPassword);
+    ASSERT_EQ(in.status, 200);
+    const std::string cookie = cookie_of(in);
+
+    for (const Operation& op : operations()) {
+        Method method{};
+        ASSERT_TRUE(webhmi::http::parse_method(op.method, &method));
+        // Whatever the operation, and with a session that is good: the Host is not served.
+        const Response host = via_chain(method, op.path, cookie, "rebind.example:8080");
+        EXPECT_EQ(host.status, 403) << op.method << " " << op.path;
+        auto problems = conformance(host, documented(op, 403));
+        EXPECT_TRUE(problems.empty()) << op.method << " " << op.path << joined(problems);
+        EXPECT_EQ(Json::parse(host.body)["error"]["code"], "host_not_allowed");
+
+        if (method != Method::kGet) {
+            // A request that changes something, from a page of another site.
+            const Response site = via_chain(method, op.path, cookie, "localhost:8080",
+                                            {{"Origin", "http://evil.example"}});
+            EXPECT_EQ(site.status, 403) << op.method << " " << op.path;
+            problems = conformance(site, documented(op, 403));
+            EXPECT_TRUE(problems.empty()) << op.method << " " << op.path << joined(problems);
+            EXPECT_EQ(Json::parse(site.body)["error"]["code"], "origin_not_allowed");
+        }
+    }
+
+    const Operation login_op = operation("POST", "/api/v1/auth/login");
+    const std::string body   = Json{{"user", "ana"}, {"password", kPassword}}.dump();
+    for (const char* type : {"text/plain", "application/x-www-form-urlencoded"}) {
+        const Response r = via_chain(Method::kPost, login_op.path, "", "localhost:8080",
+                                     {{"Content-Type", type}}, body);
+        EXPECT_EQ(r.status, 415) << type;
+        const auto problems = conformance(r, documented(login_op, 415));
+        EXPECT_TRUE(problems.empty()) << type << joined(problems);
+    }
+    EXPECT_EQ(via_chain(Method::kPost, login_op.path, "", "localhost:8080",
+                        {{"Content-Type", "application/json"}}, body)
+                  .status,
+              200);
 }
 
 TEST_F(ApiContract, TheDocumentSaysWhichOperationsNeedASessionAndTheServerAgrees) {

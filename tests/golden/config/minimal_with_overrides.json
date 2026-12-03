@@ -30,13 +30,17 @@
     "scheduler": "batch"
   },
   "server": {
+    "allowed_hosts": [
+      "hmi.example"
+    ],
     "idle_timeout_ms": 2000,
-    "listen": "0.0.0.0",
+    "listen": "127.0.0.2",
     "max_body_bytes": 16384,
     "max_connections": 4,
     "port": 9090,
     "read_timeout_ms": 3000,
     "threads": 1,
+    "trust_forwarded_for": true,
     "write_timeout_ms": 3000
   },
   "telemetry": {

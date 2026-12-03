@@ -3,7 +3,7 @@
   "info": {
     "title": "webhmi API",
     "version": "1.0.0",
-    "description": "The HTTP API of the web HMI. Every response is JSON and is not to be cached. The tests hold the server to this document: a field the server sends that is not described here, or one described here that it does not send, fails them.\n\nCounters are exact integers up to 2^64-1. A client that parses JSON numbers as IEEE doubles (JavaScript) loses precision above 2^53; none of the counters here reaches that in practice (a cycle counter at 1 kHz takes about 285,000 years)."
+    "description": "The HTTP API of the web HMI. Every response is JSON and is not to be cached. Every response, errors included, also carries the headers that tell a browser what the page may do (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Resource-Policy: same-origin`), and none of them allows another site to read it: there is no CORS. The tests hold the server to this document: a field the server sends that is not described here, or one described here that it does not send, fails them.\n\nCounters are exact integers up to 2^64-1. A client that parses JSON numbers as IEEE doubles (JavaScript) loses precision above 2^53; none of the counters here reaches that in practice (a cycle counter at 1 kHz takes about 285,000 years)."
   },
   "paths": {
     "/api/v1/auth/session": {
@@ -18,6 +18,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
@@ -52,12 +53,14 @@
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "413": {
             "description": "The body is larger than a login can be.",
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
           "429": {
             "description": "This client has failed too often: no password has been checked. Try again after `Retry-After` seconds.",
             "headers": {
@@ -93,6 +96,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoggedOut" } } }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
@@ -110,6 +114,7 @@
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } }
           },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
@@ -126,6 +131,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Version" } } }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
@@ -143,6 +149,7 @@
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Status" } } }
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
@@ -189,6 +196,14 @@
       },
       "BadRequest": {
         "description": "The request is not well formed: a path or query that is not correctly percent-encoded.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Forbidden": {
+        "description": "The request is not one this server answers, whoever sends it: its `Host` is not one of `server.allowed_hosts` (code `host_not_allowed`), or a request that changes something, or asks for a WebSocket, comes with the `Origin` of another site (code `origin_not_allowed`).",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "UnsupportedMediaType": {
+        "description": "The body is not `application/json`.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Unauthorized": {

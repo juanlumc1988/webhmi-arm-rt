@@ -318,7 +318,10 @@ TEST(DaemonProcess, ConfigurationThatCannotWorkIsExit1AndNeverListens) {
         {{"--port", "0", "--auth", "basic"}, "'basic'"},
         {{"--port", "0", "--static-dir", "/nonexistent/webhmi-front-end"}, "nonexistent"},
         {{"--port", "0", "--static-dir", "TREE"}, "nothing to serve"},
-        {{"--port", "0", "--listen", "not an address"}, "cannot listen"},
+        // Not the loopback, so it needs a login and the names it is served under.
+        {{"--port", "0", "--listen", "0.0.0.0"}, "auth.mode: none is only for"},
+        {{"--port", "0", "--listen", "0.0.0.0"}, "server.allowed_hosts: is needed"},
+        {{"--port", "0", "--listen", "not an address"}, "server.allowed_hosts"},
     };
     for (const auto& c : cases) {
         std::vector<std::string> args = c.args;

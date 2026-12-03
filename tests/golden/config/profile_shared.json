@@ -27,6 +27,7 @@
     "scheduler": "other"
   },
   "server": {
+    "allowed_hosts": [],
     "idle_timeout_ms": 5000,
     "listen": "127.0.0.1",
     "max_body_bytes": 65536,
@@ -34,6 +35,7 @@
     "port": 8080,
     "read_timeout_ms": 5000,
     "threads": 2,
+    "trust_forwarded_for": false,
     "write_timeout_ms": 5000
   },
   "telemetry": {

@@ -32,7 +32,9 @@ constexpr Profile kProfiles[] = {
     "max_body_bytes": 262144,
     "read_timeout_ms": 5000,
     "write_timeout_ms": 5000,
-    "idle_timeout_ms": 10000
+    "idle_timeout_ms": 10000,
+    "allowed_hosts": [],
+    "trust_forwarded_for": false
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
@@ -64,7 +66,9 @@ constexpr Profile kProfiles[] = {
     "max_body_bytes": 16384,
     "read_timeout_ms": 3000,
     "write_timeout_ms": 3000,
-    "idle_timeout_ms": 2000
+    "idle_timeout_ms": 2000,
+    "allowed_hosts": [],
+    "trust_forwarded_for": false
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
@@ -96,7 +100,9 @@ constexpr Profile kProfiles[] = {
     "max_body_bytes": 65536,
     "read_timeout_ms": 5000,
     "write_timeout_ms": 5000,
-    "idle_timeout_ms": 5000
+    "idle_timeout_ms": 5000,
+    "allowed_hosts": [],
+    "trust_forwarded_for": false
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },

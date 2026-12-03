@@ -92,7 +92,8 @@ TEST_F(ConfigSchema, TheSchemaAndTheProgramAgreeOnWhatIsAndIsNotAValidFile) {
         // Valid
         {"{}", true},
         {R"({"$schema":"x","profile":"dedicated"})", true},
-        {R"({"server":{"port":9000,"listen":"0.0.0.0"}})", true},
+        {R"({"server":{"port":9000,"listen":"127.0.0.2","allowed_hosts":["localhost"],"trust_forwarded_for":true}})",
+         true},
         {R"({"resources":{"cpu_affinity":[0,1],"scheduler":"batch","nice":19}})", true},
         {R"({"resources":{"memory_limit_bytes":0}})", true},
         {R"({"log":{"level":"debug"},"auth":{"mode":"none"}})", true},
@@ -160,13 +161,16 @@ TEST_F(ConfigSchema, WhatOnlyTheProgramChecksIsWhatTheSchemaDocumentsAsSuch) {
         R"({"resources":{"memory_limit_bytes":1}})",
         R"({"bridge":{"region":"no-slash"}})",
         R"({"auth":{"mode":"UPPER"}})",
+        R"({"server":{"listen":"0.0.0.0"}})",
+        R"({"server":{"allowed_hosts":["Hmi.Example"]}})",
     };
     for (const char* text : only_the_program) {
         EXPECT_TRUE(schema_problems(text).empty()) << "the schema cannot see this: " << text;
         EXPECT_FALSE(load_config(text).ok()) << "the program does: " << text;
     }
     const std::string description = schema_["description"].get<std::string>();
-    for (const char* mentioned : {"WebSockets", "twice", "stacks of the threads", "region name"}) {
+    for (const char* mentioned : {"WebSockets", "twice", "stacks of the threads", "region name",
+                                  "does not listen on the loopback"}) {
         EXPECT_NE(description.find(mentioned), std::string::npos)
             << "the schema should say it does not check: " << mentioned;
     }

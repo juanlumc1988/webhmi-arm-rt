@@ -44,7 +44,7 @@ endfunction()
 
 # Static only: the target is an embedded device, and a shared library would
 # add a loader dependency and an ABI surface nobody asked for.
-add_library(webhmi_core STATIC src/core/version.cpp)
+add_library(webhmi_core STATIC src/core/version.cpp src/net/address.cpp)
 add_library(webhmi::core ALIAS webhmi_core)
 target_include_directories(webhmi_core PUBLIC include)
 target_compile_definitions(webhmi_core PRIVATE WEBHMI_VERSION_STRING="${PROJECT_VERSION}")
@@ -99,11 +99,14 @@ add_library(webhmi_http STATIC
     src/http/auth_password.cpp
     src/http/cookie.cpp
     src/http/limits.cpp
+    src/http/guard.cpp
+    src/http/security_headers.cpp
+    src/http/forwarded.cpp
     src/http/audit.cpp
     src/http/ws_support.cpp)
 add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
-target_link_libraries(webhmi_http PUBLIC webhmi::security)
+target_link_libraries(webhmi_http PUBLIC webhmi::security webhmi::core)
 webhmi_configure(webhmi_http 17)
 
 # The telemetry of the web side (E4, docs/adr/0007): the pump that takes the RT side's events off the
@@ -130,7 +133,7 @@ add_library(webhmi_config STATIC
     src/config/strict_json.cpp)
 add_library(webhmi::config ALIAS webhmi_config)
 target_include_directories(webhmi_config PUBLIC include)
-target_link_libraries(webhmi_config PRIVATE webhmi::bridge nlohmann_json::nlohmann_json)
+target_link_libraries(webhmi_config PRIVATE webhmi::bridge webhmi::core nlohmann_json::nlohmann_json)
 webhmi_configure(webhmi_config 17)
 
 # What the web side asks of the operating system for itself (CPUs, scheduling, niceness,

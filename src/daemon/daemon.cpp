@@ -18,13 +18,17 @@
 #include "webhmi/config/config.h"
 #include "webhmi/http/auth.h"
 #include "webhmi/http/auth_password.h"
+#include "webhmi/http/forwarded.h"
+#include "webhmi/http/guard.h"
 #include "webhmi/http/limits.h"
 #include "webhmi/http/middleware.h"
 #include "webhmi/http/router.h"
+#include "webhmi/http/security_headers.h"
 #include "webhmi/http/server.h"
 #include "webhmi/http/static_site.h"
 #include "webhmi/http/types.h"
 #include "webhmi/http/websocket.h"
+#include "webhmi/net/address.h"
 #include "webhmi/platform/apply_resources.h"
 #include "webhmi/security/credentials.h"
 #include "webhmi/security/login.h"
@@ -171,9 +175,23 @@ bool Daemon::start(const config::Config& config, std::string* error) {
         session_config.max_sessions = config.auth.max_sessions;
         sessions                    = std::make_unique<security::SessionStore>(session_config);
         throttle                    = std::make_unique<security::LoginThrottle>();
-        login         = std::make_unique<security::LoginService>(std::move(users), sessions.get(),
-                                                                 throttle.get());
+        login                       = std::make_unique<security::LoginService>(
+            std::move(users), sessions.get(), throttle.get(),
+            dependencies_.verify_password
+                                      ? dependencies_.verify_password
+                                      : security::LoginService::Verify(security::verify_password));
         authenticator = std::make_unique<http::PasswordAuthenticator>(sessions.get());
+        if (!net::is_loopback_name(config.server.listen)) {
+            say(config::LogLevel::kWarn,
+                "listening on " + config.server.listen +
+                    " without TLS: the passwords and the session cookie travel in clear. Put a "
+                    "proxy that terminates TLS in front, and keep this on the loopback "
+                    "(deploy/README.md)" +
+                    (config.auth.cookie_secure
+                         ? "; auth.cookie_secure is on, so a browser will not keep the cookie "
+                           "over plain http"
+                         : ""));
+        }
     } else {
         authenticator = dependencies_.auth_factory(config.auth.mode, anonymous, &reason);
         if (!authenticator) {
@@ -227,11 +245,20 @@ bool Daemon::start(const config::Config& config, std::string* error) {
         router_.set_fallback(site_.handler());
     }
 
-    // The order of the steps is the order a request meets them: the cheap
-    // refusals first, then who is asking. (The audit step goes outermost when
-    // there is a sink to write to: E6.4.)
+    // The order of the steps is the order a request meets them (docs/adr/0008): whose request it
+    // is, the headers every answer has (so that the refusals of the steps after have them), the
+    // cheap refusals, what a browser can be made to do, and then who is asking. (The audit step
+    // goes after the first, when there is a sink to write to: E6.4.)
     http::MiddlewareChain chain;
+    if (config.server.trust_forwarded_for) {
+        chain.use(http::resolve_client_address());
+    }
+    chain.use(http::add_security_headers());
     chain.use(http::limit_requests(http::LimitsConfig()));
+    http::GuardConfig guard;
+    guard.allowed_hosts   = config.server.allowed_hosts;
+    guard.allowed_origins = config.auth.allowed_origins;
+    chain.use(http::guard_requests(guard));
     chain.use(http::authenticate(authenticator_.get()));
     handler_ =
         chain.wrap([this](const http::Request& request) { return router_.dispatch(request); });

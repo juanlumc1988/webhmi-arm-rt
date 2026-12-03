@@ -33,6 +33,21 @@ with the port, the CPUs and the front end changed. A list (`cpu_affinity`) repla
 profile's list as a whole. `"$schema"` is accepted and ignored: it is how an editor is
 pointed at [the schema](webhmi-config.schema.json).
 
+## Whom the server answers (`server.allowed_hosts`, `server.trust_forwarded_for`)
+
+* `allowed_hosts`: the names a request's `Host` may have, in lower case and without a port; a request
+  with another is refused with 403 whatever the authentication, which is what stops a page of another
+  site from reaching the server by pointing its own name at the device (DNS rebinding). Empty means
+  `localhost`, `127.0.0.1` and `::1`, and it is **required** when `listen` is not the loopback: the
+  names the clients type, or the ones the proxy forwards.
+* `trust_forwarded_for` (default off): behind a proxy on this machine every connection comes from the
+  loopback, and the login throttle and the audit would take all the clients for one. With this on, and
+  only for a connection from the loopback, the client is the **last** entry of `X-Forwarded-For`, the
+  one the proxy appended (the first can be written by the client), if it is an IP address.
+* `auth.mode: "none"` is refused unless `listen` is the loopback (`localhost`, `127.0.0.0/8`, `::1`): a
+  server open to the network that asks nobody is a mistake to catch when the file is read, not at the
+  first request.
+
 ## Who may ask (`auth`)
 
 Designed in [ADR-0008](../adr/0008-authentication-sessions-and-commands.md).

@@ -89,6 +89,11 @@ struct ServerSettings {
     std::uint32_t read_timeout_ms  = 0;
     std::uint32_t write_timeout_ms = 0;
     std::uint32_t idle_timeout_ms  = 0;  // 0 closes a connection after each response
+    // Names a request's Host may have (docs/adr/0008): empty means localhost, 127.0.0.1 and ::1,
+    // and a server that does not listen on the loopback has to say.
+    std::vector<std::string> allowed_hosts;
+    // Behind a proxy on this machine: the client's address is the last X-Forwarded-For entry.
+    bool trust_forwarded_for = false;
 };
 
 struct BridgeSettings {
