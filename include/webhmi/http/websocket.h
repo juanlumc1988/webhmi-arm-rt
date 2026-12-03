@@ -83,6 +83,9 @@ public:
     virtual std::uint64_t id() const           = 0;
     virtual std::string remote_address() const = 0;
 
+    // The session this connection was admitted under (WsAdmission::session); 0 if none.
+    virtual std::uint64_t session() const = 0;
+
     // True until the connection ends or close() is called.
     virtual bool open() const = 0;
 
@@ -108,9 +111,14 @@ struct WsAdmission {
     bool accept = false;
     Response refusal;  // used if !accept: 401, 403, 503 ...
 
-    static WsAdmission accepted() {
+    // The session the client was admitted under (0: none, there is no login). The connection is
+    // that session's, and ends with it: the handler asks the connection.
+    std::uint64_t session = 0;
+
+    static WsAdmission accepted(std::uint64_t session = 0) {
         WsAdmission a;
-        a.accept = true;
+        a.accept  = true;
+        a.session = session;
         return a;
     }
     static WsAdmission refused(Response response) {

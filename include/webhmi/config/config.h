@@ -76,8 +76,13 @@ enum class LogLevel { kError, kWarn, kInfo, kDebug };
 // connection once it has been unable to take frames for telemetry.slow_client_ms.
 enum class SlowClientPolicy { kDrop, kDisconnect };
 
+// What the audit log keeps of the requests (docs/adr/0008, section 6): kChanges is what is not GET
+// or HEAD and every refusal; kAll is every request. A command is kept either way.
+enum class AuditRequests { kChanges, kAll };
+
 const char* to_string(SchedulerPolicy policy);
 const char* to_string(SlowClientPolicy policy);
+const char* to_string(AuditRequests requests);
 const char* to_string(LogLevel level);
 
 struct ServerSettings {
@@ -89,6 +94,11 @@ struct ServerSettings {
     std::uint32_t read_timeout_ms  = 0;
     std::uint32_t write_timeout_ms = 0;
     std::uint32_t idle_timeout_ms  = 0;  // 0 closes a connection after each response
+    // Names a request's Host may have (docs/adr/0008): empty means localhost, 127.0.0.1 and ::1,
+    // and a server that does not listen on the loopback has to say.
+    std::vector<std::string> allowed_hosts;
+    // Behind a proxy on this machine: the client's address is the last X-Forwarded-For entry.
+    bool trust_forwarded_for = false;
 };
 
 struct BridgeSettings {
@@ -101,7 +111,22 @@ struct FrontendSettings {
 };
 
 struct AuthSettings {
-    std::string mode;
+    std::string mode;                  // "none" or "password" (docs/adr/0008)
+    std::string credentials_file;      // password mode: the users; empty in mode none
+    std::string anonymous_role;        // mode none: "viewer" or "operator", what a request may do
+    std::uint32_t session_idle_s = 0;  // a session ends after this long without use
+    std::uint32_t session_max_s  = 0;  // and this long after the login, used or not
+    std::uint32_t max_sessions   = 0;  // the table is this big; the least recently used goes
+    bool cookie_secure           = true;       // the session cookie is for HTTPS only
+    std::vector<std::string> allowed_origins;  // besides the Host's own, for the Origin check
+};
+
+struct AuditSettings {
+    std::string path;  // an absolute path; empty keeps no record
+    AuditRequests requests      = AuditRequests::kChanges;
+    std::uint64_t max_bytes     = 0;  // the file is moved aside when it would pass this
+    std::uint32_t keep          = 0;  // and this many of the old ones are kept
+    std::uint32_t queue_entries = 0;  // events waiting for the disk; the next ones are dropped
 };
 
 struct TelemetrySettings {
@@ -132,6 +157,7 @@ struct Config {
     BridgeSettings bridge;
     FrontendSettings frontend;
     AuthSettings auth;
+    AuditSettings audit;
     TelemetrySettings telemetry;
     ResourceSettings resources;
     LogSettings log;

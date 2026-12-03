@@ -39,9 +39,24 @@ export interface Mock {
   readonly paths: string[];
   /** Clients of the telemetry WebSocket, now. */
   readonly clients: number;
+  /** The sessions there are now (auth `password`). */
+  readonly sessions: number;
   listen(port?: number, host?: string): Promise<number>;
   close(): Promise<void>;
   setScenario(name: string): void;
 }
 
-export function createMock(options?: { scenario?: string; now?: () => number }): Mock;
+export const SESSION_COOKIE: string;
+
+export interface MockOptions {
+  scenario?: string;
+  now?: () => number;
+  /** How the API identifies who asks: no login, or the cookie of a login. */
+  auth?: 'none' | 'password';
+  /** The role of everyone, when there is no login. */
+  anonymousRole?: 'viewer' | 'operator';
+  /** The users, when there is a login. */
+  users?: Record<string, { password: string; role: 'viewer' | 'operator' }>;
+}
+
+export function createMock(options?: MockOptions): Mock;

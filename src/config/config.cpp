@@ -20,6 +20,7 @@
 #include "strict_json.h"
 #include "webhmi/bridge/shm_region.h"
 #include "webhmi/config/profiles.h"
+#include "webhmi/net/address.h"
 
 namespace webhmi {
 namespace config {
@@ -113,6 +114,42 @@ public:
         return true;
     }
 
+    bool read_bool(const std::string& key, bool* out) {
+        const json* v = member(key);
+        if (v == nullptr) {
+            return false;
+        }
+        if (!v->is_boolean()) {
+            problems_->push_back({join(path_, key), "must be true or false"});
+            return false;
+        }
+        *out = v->get<bool>();
+        return true;
+    }
+
+    // An array of strings; `out` is replaced.
+    bool read_strings(const std::string& key, std::vector<std::string>* out) {
+        const json* v = member(key);
+        if (v == nullptr) {
+            return false;
+        }
+        if (!v->is_array()) {
+            problems_->push_back({join(path_, key), "must be an array of strings"});
+            return false;
+        }
+        std::vector<std::string> items;
+        for (std::size_t i = 0; i < v->size(); ++i) {
+            if (!(*v)[i].is_string()) {
+                problems_->push_back(
+                    {join(path_, key) + "[" + std::to_string(i) + "]", "must be a string"});
+                return false;
+            }
+            items.push_back((*v)[i].get<std::string>());
+        }
+        *out = std::move(items);
+        return true;
+    }
+
     // Reports every member nobody asked for.
     void finish() {
         if (!usable_) {
@@ -153,6 +190,7 @@ constexpr LogLevel kLevels[]               = {LogLevel::kError, LogLevel::kWarn,
                                               LogLevel::kDebug};
 constexpr SlowClientPolicy kSlowPolicies[] = {SlowClientPolicy::kDrop,
                                               SlowClientPolicy::kDisconnect};
+constexpr AuditRequests kAuditRequests[]   = {AuditRequests::kChanges, AuditRequests::kAll};
 
 // The one in `all` whose name is `text`.
 template <typename Enum, std::size_t N>
@@ -178,6 +216,10 @@ bool parse_slow_policy(const std::string& text, SlowClientPolicy* out) {
     return parse_name(kSlowPolicies, text, out);
 }
 
+bool parse_audit_requests(const std::string& text, AuditRequests* out) {
+    return parse_name(kAuditRequests, text, out);
+}
+
 void read_server(const json& v, ServerSettings* s, std::vector<Diagnostic>* problems) {
     ObjectReader r(v, "server", problems);
     r.read_string("listen", &s->listen);
@@ -188,6 +230,8 @@ void read_server(const json& v, ServerSettings* s, std::vector<Diagnostic>* prob
     r.read_number("read_timeout_ms", &s->read_timeout_ms);
     r.read_number("write_timeout_ms", &s->write_timeout_ms);
     r.read_number("idle_timeout_ms", &s->idle_timeout_ms);
+    r.read_strings("allowed_hosts", &s->allowed_hosts);
+    r.read_bool("trust_forwarded_for", &s->trust_forwarded_for);
     r.finish();
 }
 
@@ -247,6 +291,26 @@ Config read_config(const json& doc, const std::string& profile, std::vector<Diag
     if (const json* v = top.member("auth")) {
         ObjectReader r(*v, "auth", problems);
         r.read_string("mode", &c.auth.mode);
+        r.read_string("credentials_file", &c.auth.credentials_file);
+        r.read_string("anonymous_role", &c.auth.anonymous_role);
+        r.read_number("session_idle_s", &c.auth.session_idle_s);
+        r.read_number("session_max_s", &c.auth.session_max_s);
+        r.read_number("max_sessions", &c.auth.max_sessions);
+        r.read_bool("cookie_secure", &c.auth.cookie_secure);
+        r.read_strings("allowed_origins", &c.auth.allowed_origins);
+        r.finish();
+    }
+    if (const json* v = top.member("audit")) {
+        ObjectReader r(*v, "audit", problems);
+        r.read_string("path", &c.audit.path);
+        std::string requests;
+        if (r.read_string("requests", &requests) &&
+            !parse_audit_requests(requests, &c.audit.requests)) {
+            problems->push_back({"audit.requests", "must be one of: changes, all"});
+        }
+        r.read_number("max_bytes", &c.audit.max_bytes);
+        r.read_number("keep", &c.audit.keep);
+        r.read_number("queue_entries", &c.audit.queue_entries);
         r.finish();
     }
     if (const json* v = top.member("telemetry")) {
@@ -304,6 +368,170 @@ bool is_mode_name(const std::string& s) {
     });
 }
 
+// An origin as a browser sends it, which is how it is compared: lower case, the port only when it
+// is not the default of the scheme, and nothing after the host. One that is written another way
+// could never match, and a setting that never matches is a mistake to refuse, not to ignore.
+bool is_lower_dns_name(const std::string& host) {
+    const auto name = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+    };
+    return !host.empty() && std::all_of(host.begin(), host.end(), name) && host.front() != '.' &&
+           host.front() != '-' && host.back() != '.' && host.back() != '-' &&
+           host.find("..") == std::string::npos;
+}
+
+// "[::1]" or "[::1]:8443" into its host and its port (empty if there is none).
+bool split_bracketed(const std::string& rest, std::string* host, std::string* port) {
+    const std::size_t close = rest.find(']');
+    if (close == std::string::npos) {
+        return false;
+    }
+    *host = rest.substr(1, close - 1);
+    if (close + 1 < rest.size()) {
+        if (rest[close + 1] != ':') {
+            return false;
+        }
+        *port = rest.substr(close + 2);
+        if (port->empty()) {
+            return false;
+        }
+    }
+    const auto hex = [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == ':' || c == '.';
+    };
+    return host->find(':') != std::string::npos && std::all_of(host->begin(), host->end(), hex);
+}
+
+// "name" or "name:8443" into its host and its port (empty if there is none).
+bool split_named(const std::string& rest, std::string* host, std::string* port) {
+    *host                   = rest;
+    const std::size_t colon = rest.find(':');
+    if (colon != std::string::npos) {
+        *host = rest.substr(0, colon);
+        *port = rest.substr(colon + 1);
+        if (port->empty()) {
+            return false;
+        }
+    }
+    return is_lower_dns_name(*host);
+}
+
+// A port that was written because it is not the one the scheme has.
+bool is_explicit_port(const std::string& port, int default_port) {
+    if (port.size() > 5 || port[0] == '0' ||
+        !std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        return false;
+    }
+    const int number = std::stoi(port);
+    return number >= 1 && number <= 65535 && number != default_port;
+}
+
+bool is_origin(const std::string& s) {
+    std::string rest;
+    int default_port = 0;
+    if (s.compare(0, 7, "http://") == 0) {
+        rest         = s.substr(7);
+        default_port = 80;
+    } else if (s.compare(0, 8, "https://") == 0) {
+        rest         = s.substr(8);
+        default_port = 443;
+    } else {
+        return false;
+    }
+    if (rest.empty() || rest.size() > 255) {
+        return false;
+    }
+    std::string host;
+    std::string port;
+    const bool shaped =
+        rest[0] == '[' ? split_bracketed(rest, &host, &port) : split_named(rest, &host, &port);
+    return shaped && (port.empty() || is_explicit_port(port, default_port));
+}
+
+// A name that a Host can have: lower case letters, digits, '-' and '.', or an IP literal (an IPv6
+// one without brackets). Compared in lower case, so one that is not is a setting that never
+// matches.
+bool is_host_name(const std::string& s) {
+    if (s.empty() || s.size() > 253) {
+        return false;
+    }
+    if (net::is_ip_literal(s)) {
+        // IPv6 in capitals would not match what is compared.
+        return std::none_of(s.begin(), s.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+    }
+    return is_lower_dns_name(s);
+}
+
+// What decides whom the server answers: the names it is for, and the one rule that keeps it from
+// being exposed with nobody asking who comes (docs/adr/0008, section 5).
+void validate_hosts(const ServerSettings& s, const AuthSettings& a, Checker* check) {
+    if (s.allowed_hosts.size() > 16) {
+        check->fail("server.allowed_hosts", "has more than 16 names");
+    }
+    for (std::size_t i = 0; i < s.allowed_hosts.size(); ++i) {
+        if (!is_host_name(s.allowed_hosts[i])) {
+            check->fail("server.allowed_hosts[" + std::to_string(i) + "]",
+                        "must be a host name in lower case, or an IP address, without a port");
+        }
+    }
+    const bool loopback = net::is_loopback_name(s.listen);
+    if (!loopback && s.allowed_hosts.empty()) {
+        check->fail("server.allowed_hosts",
+                    "is needed when server.listen is not the loopback: the names the clients use "
+                    "to reach this server");
+    }
+    if (!loopback && a.mode == "none") {
+        check->fail("auth.mode",
+                    "none is only for a server that listens on the loopback: use password, or "
+                    "server.listen 127.0.0.1 behind a proxy that asks who comes");
+    }
+}
+
+void validate_auth(const AuthSettings& a, Checker* check) {
+    if (a.credentials_file.size() > 4096 || a.credentials_file.find('\0') != std::string::npos) {
+        check->fail("auth.credentials_file", "must be a path of at most 4096 characters");
+    }
+    if (a.mode == "password" && a.credentials_file.empty()) {
+        check->fail("auth.credentials_file", "is needed with auth.mode password");
+    }
+    if (a.mode != "password" && !a.credentials_file.empty()) {
+        check->fail("auth.credentials_file", "is only used with auth.mode password");
+    }
+    if (a.anonymous_role != "viewer" && a.anonymous_role != "operator") {
+        check->fail("auth.anonymous_role", "must be one of: viewer, operator");
+    } else if (a.mode == "password" && a.anonymous_role != "viewer") {
+        check->fail("auth.anonymous_role",
+                    "is for auth.mode none; with password nobody is anonymous");
+    }
+    check->range("auth.session_idle_s", a.session_idle_s, 10, 86400);
+    check->range("auth.session_max_s", a.session_max_s, 60, 604800);
+    check->range("auth.max_sessions", a.max_sessions, 1, 64);
+    if (a.session_idle_s > a.session_max_s) {
+        check->fail("auth.session_idle_s",
+                    "must not exceed auth.session_max_s (" + std::to_string(a.session_max_s) + ")");
+    }
+    if (a.allowed_origins.size() > 16) {
+        check->fail("auth.allowed_origins", "has more than 16 origins");
+    }
+    for (std::size_t i = 0; i < a.allowed_origins.size(); ++i) {
+        if (!is_origin(a.allowed_origins[i])) {
+            check->fail("auth.allowed_origins[" + std::to_string(i) + "]",
+                        "must be an origin: http:// or https:// and a host, without a path");
+        }
+    }
+}
+
+void validate_audit(const AuditSettings& a, Checker* check) {
+    if (a.path.size() > 4096 || a.path.find('\0') != std::string::npos) {
+        check->fail("audit.path", "must be a path of at most 4096 characters");
+    } else if (!a.path.empty() && (a.path.front() != '/' || a.path.back() == '/')) {
+        check->fail("audit.path", "must be an absolute path to a file, or empty for no record");
+    }
+    check->range("audit.max_bytes", a.max_bytes, 4096, std::uint64_t{1} << 30);
+    check->range("audit.keep", a.keep, 1, 16);
+    check->range("audit.queue_entries", a.queue_entries, 16, 65536);
+}
+
 void sort_problems(std::vector<Diagnostic>* problems) {
     std::sort(problems->begin(), problems->end(), [](const Diagnostic& a, const Diagnostic& b) {
         return a.path != b.path ? a.path < b.path : a.message < b.message;
@@ -332,6 +560,16 @@ const char* to_string(SlowClientPolicy policy) {
         return "disconnect";
     }
     return "drop";
+}
+
+const char* to_string(AuditRequests requests) {
+    switch (requests) {
+    case AuditRequests::kChanges:
+        return "changes";
+    case AuditRequests::kAll:
+        return "all";
+    }
+    return "changes";
 }
 
 const char* to_string(LogLevel level) {
@@ -367,6 +605,7 @@ std::vector<Diagnostic> validate(const Config& c) {
     check.range("server.read_timeout_ms", c.server.read_timeout_ms, 1, 600000);
     check.range("server.write_timeout_ms", c.server.write_timeout_ms, 1, 600000);
     check.range("server.idle_timeout_ms", c.server.idle_timeout_ms, 0, 600000);
+    validate_hosts(c.server, c.auth, &check);
 
     if (!bridge::SharedRegion::valid_name(c.bridge.region.c_str()) ||
         c.bridge.region.find('\0') != std::string::npos) {
@@ -382,6 +621,8 @@ std::vector<Diagnostic> validate(const Config& c) {
     if (!is_mode_name(c.auth.mode)) {
         check.fail("auth.mode", "must be a name of 1 to 32 lower-case letters, digits, '_' or '-'");
     }
+    validate_auth(c.auth, &check);
+    validate_audit(c.audit, &check);
 
     check.range("telemetry.rate_hz", c.telemetry.rate_hz, 0, 1000);
     check.range("telemetry.max_websockets", c.telemetry.max_websockets, 0, 1024);
@@ -507,10 +748,24 @@ std::string to_json(const Config& c) {
                         {"max_body_bytes", c.server.max_body_bytes},
                         {"read_timeout_ms", c.server.read_timeout_ms},
                         {"write_timeout_ms", c.server.write_timeout_ms},
-                        {"idle_timeout_ms", c.server.idle_timeout_ms}};
+                        {"idle_timeout_ms", c.server.idle_timeout_ms},
+                        {"allowed_hosts", c.server.allowed_hosts},
+                        {"trust_forwarded_for", c.server.trust_forwarded_for}};
     doc["bridge"]    = {{"region", c.bridge.region}, {"stale_after_ms", c.bridge.stale_after_ms}};
     doc["frontend"]  = {{"static_dir", c.frontend.static_dir}};
-    doc["auth"]      = {{"mode", c.auth.mode}};
+    doc["auth"]      = {{"mode", c.auth.mode},
+                        {"credentials_file", c.auth.credentials_file},
+                        {"anonymous_role", c.auth.anonymous_role},
+                        {"session_idle_s", c.auth.session_idle_s},
+                        {"session_max_s", c.auth.session_max_s},
+                        {"max_sessions", c.auth.max_sessions},
+                        {"cookie_secure", c.auth.cookie_secure},
+                        {"allowed_origins", c.auth.allowed_origins}};
+    doc["audit"]     = {{"path", c.audit.path},
+                        {"requests", to_string(c.audit.requests)},
+                        {"max_bytes", c.audit.max_bytes},
+                        {"keep", c.audit.keep},
+                        {"queue_entries", c.audit.queue_entries}};
     doc["telemetry"] = {{"rate_hz", c.telemetry.rate_hz},
                         {"max_websockets", c.telemetry.max_websockets},
                         {"slow_client", to_string(c.telemetry.slow_client)},

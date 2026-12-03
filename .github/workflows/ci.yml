@@ -178,7 +178,7 @@ jobs:
             sudo apt-get install -y g++-${{ matrix.toolchain }} qemu-user
           fi
 
-      - name: Build the daemon and the simulator
+      - name: Build the daemon, the simulator and the tool of passwords
         run: |
           toolchain=""
           if [ -n "${{ matrix.toolchain }}" ]; then
@@ -187,7 +187,7 @@ jobs:
           cmake -S . -B build -G Ninja $toolchain \
                 -DCMAKE_BUILD_TYPE=RelWithDebInfo \
                 -DWEBHMI_BUILD_TESTS=OFF -DWEBHMI_WERROR=ON
-          cmake --build build --target webhmid webhmi-rt-sim -j
+          cmake --build build --target webhmid webhmi-rt-sim webhmi-passwd -j
 
       - uses: actions/setup-node@v4
         with:
@@ -210,7 +210,8 @@ jobs:
         run: |
           npm run e2e -- --slow ${{ matrix.slow }} \
               --daemon "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmid" \
-              --rt-sim "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmi-rt-sim"
+              --rt-sim "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmi-rt-sim" \
+              --passwd "${{ matrix.emulator }} ${{ github.workspace }}/build/webhmi-passwd"
 
   asan-ubsan:
     name: asan + ubsan
@@ -237,6 +238,54 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1
         run: ctest --test-dir build-asan --output-on-failure
+
+  # The fuzz targets of tests/fuzz (docs/adr/0008, section 7) with libFuzzer, ASan and UBSan, for a
+  # fixed number of runs and a fixed seed from the seed corpus: a time limit would make what is
+  # covered depend on the runner. The replay of the corpus is an ordinary test (fuzz_corpus_replay)
+  # in every other job, so a finding that was kept stays found everywhere.
+  fuzz:
+    name: fuzz (libFuzzer)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang libclang-rt-18-dev
+
+      - name: Work around ASLR entropy
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Configure
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -S . -B build-fuzz -G Ninja \
+                -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+                -DWEBHMI_WERROR=ON -DWEBHMI_FUZZ=ON \
+                -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined,fuzzer-no-link -fno-omit-frame-pointer -fno-sanitize-recover=all"
+
+      - name: Build
+        run: |
+          cmake --build build-fuzz -j --target webhmi-fuzz-replay \
+                webhmi-fuzz-decode webhmi-fuzz-router webhmi-fuzz-config webhmi-fuzz-ws_message \
+                webhmi-fuzz-headers webhmi-fuzz-credentials webhmi-fuzz-login webhmi-fuzz-chain \
+                webhmi-fuzz-command
+
+      - name: Replay the corpus
+        run: build-fuzz/tests/fuzz/webhmi-fuzz-replay tests/fuzz/corpus
+
+      - name: Fuzz
+        run: scripts/fuzz.sh --build-dir build-fuzz --runs 20000 --seed 1
+
+      - name: Keep what was found
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: build-fuzz/fuzz-artifacts
+          if-no-files-found: ignore
 
   tsan:
     name: tsan

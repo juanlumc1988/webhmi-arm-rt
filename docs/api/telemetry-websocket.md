@@ -17,10 +17,19 @@ there (404).
 ## Connecting
 
 An ordinary upgrade request, which goes through the same middleware as every other request
-(limits, authentication), so it is refused as that request would be: **401** or **403** from the
-authenticator, **503** with `Retry-After: 1` when `telemetry.max_websockets` connections are open already,
-**404** if the path is another. No sub-protocol is negotiated, and no `Origin` check is made
-yet (E6).
+(limits, the checks of `Host` and `Origin`, authentication), so it is refused as that request would be:
+**403** if the `Host` is not one the server answers to or the `Origin` is of another site (a browser
+sends it on an upgrade; a client that is not a browser need not), **401** without a session when
+`auth.mode` is `password` (the cookie that `POST /api/v1/auth/login` sets goes with the upgrade, as with
+any request of the page), **503** with `Retry-After: 1` when `telemetry.max_websockets` connections are
+open already, **404** if the path is another. No sub-protocol is negotiated.
+
+**The connection belongs to the session it was opened under** and ends with it: when the user logs out,
+or the session idles out or reaches its maximum age, the server closes the connection with **1008** and
+the reason `session ended`, within about a second. A page takes that as "log in again", not as a fault of
+the network. A `ping` counts as use of the session (the page that only watches would otherwise idle out
+while the frames arrive), so a page that wants to stay logged in sends one now and then, once a minute
+is plenty; any other message does not.
 
 In a browser:
 
@@ -89,6 +98,8 @@ stream. A message is at most 4096 bytes: a longer one ends the connection (1009)
 * **A paused stream is silence.** When the RT side stops, or produces nothing, no message is sent. A
   client that wants to know the connection is alive sends a `ping`; the status of the RT side is
   `GET /api/v1/status`, not this.
+* **A connection ends with its session.** Closed with **1008** and `session ended`; reconnecting needs a
+  login. Without a login (`auth.mode` `none`) there is no session and no such close.
 * **A peer that vanished is found by the kernel** (TCP keepalive: about 30 s) and by the write timeout.
 
 ## What a client should do
@@ -100,6 +111,7 @@ randomness) so that a restarted server is not met by every page at once, and on 
 
 ## Limits that are not here yet
 
-Per-client rate limits, an `Origin` check, and TLS are E6. Without TLS the daemon listens on loopback by
-default, and what is reached from a network is reached through a proxy that terminates it
-([ADR-0006](../adr/0006-scope-without-target-hardware.md)).
+There is no per-client rate limit, and no TLS in the daemon. It listens on the loopback by default, and
+what is reached from a network is reached through a proxy that terminates TLS
+([ADR-0006](../adr/0006-scope-without-target-hardware.md), and what the proxy has to do for this
+endpoint in [`deploy/README.md`](../../deploy/README.md)).

@@ -68,7 +68,7 @@ export function formatFlags(flags: number): string {
 
 // The operating mode, as the document describes it (0 idle, 1 run, 2 calibrate, 3
 // safe). A number this does not know is still shown, as what it is.
-const MODES = ['idle', 'run', 'calibrate', 'safe'] as const;
+export const MODES = ['idle', 'run', 'calibrate', 'safe'] as const;
 
 export function formatMode(mode: number): string {
   const name = MODES[mode];

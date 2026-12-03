@@ -24,6 +24,7 @@ endif()
 # deploy/ against the profiles, and our own HTTP vocabulary, router and front-end table, none of
 # which includes the library.
 add_executable(webhmi_unit_tests
+    unit/test_audit_log.cpp
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
     unit/test_config.cpp
@@ -33,6 +34,9 @@ add_executable(webhmi_unit_tests
     unit/test_config_strict_json.cpp
     unit/test_deploy_units.cpp
     unit/test_http_fake_server.cpp
+    unit/test_http_cookie.cpp
+    unit/test_http_guard.cpp
+    unit/test_net_address.cpp
     unit/test_http_router.cpp
     unit/test_http_types.cpp
     unit/test_latency_stats.cpp
@@ -41,6 +45,9 @@ add_executable(webhmi_unit_tests
     unit/test_platform.cpp
     unit/test_rt_eval.cpp
     unit/test_rt_sim.cpp
+    unit/test_security_credentials.cpp
+    unit/test_security_login.cpp
+    unit/test_security_crypto.cpp
     unit/test_seqlock.cpp
     unit/test_shm_region.cpp
     unit/test_spsc_ring.cpp
@@ -52,7 +59,7 @@ add_executable(webhmi_unit_tests
     unit/test_triple_buffer.cpp
     unit/test_version.cpp
     unit/test_ws_support.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::telemetry webhmi::config webhmi::platform webhmi::rt_sim
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::audit webhmi::bridge webhmi::http webhmi::security webhmi::passwd webhmi::telemetry webhmi::config webhmi::platform webhmi::rt_sim
     webhmi::rt_eval nlohmann_json::nlohmann_json GTest::gtest_main)
 # src/config: the strict reader and the merge are tested on their own, through
 # the private header they have.
@@ -81,9 +88,11 @@ target_compile_definitions(webhmi_unit_tests PRIVATE
 # the emulator in a cross build (joined with '|' so that it can be one string in the source).
 if(WEBHMI_BUILD_SERVER)
     target_sources(webhmi_unit_tests PRIVATE
+        unit/test_api_commands.cpp
         unit/test_api_contract.cpp
         unit/test_api_end_to_end.cpp
         unit/test_api_routes.cpp
+        unit/test_auth_password.cpp
         unit/test_daemon.cpp
         unit/test_daemon_telemetry.cpp
         unit/test_daemon_options.cpp
@@ -158,3 +167,6 @@ add_test(NAME stress_script COMMAND bash "${PROJECT_SOURCE_DIR}/tests/test-stres
 add_test(NAME bench_transport_smoke COMMAND webhmi-bench-transport --ops 3000)
 set_tests_properties(bench_transport_smoke PROPERTIES
     PASS_REGULAR_EXPRESSION "shm ring +consumer draining +accepted.*unix socket +consumer stalled +refused")
+
+# The fuzz targets, and the replay of their corpus as a test (docs/adr/0008, section 7).
+add_subdirectory(fuzz)

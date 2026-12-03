@@ -50,6 +50,18 @@ struct HubOptions {
     // How long a client may go without being able to take a frame (each frame replacing one that
     // was not written) before it counts as slow.
     std::uint32_t slow_client_ms = 5000;
+
+    // The sessions of the connections (docs/adr/0008): a connection belongs to the session it was
+    // admitted under and ends with it, closed with 1008 "session ended". Both null: connections
+    // are not tied to one (there is no login).
+    //   session_alive: whether a session lives, asked about every connection each
+    //                  session_check_ms, from the pump's thread; a connection with no session
+    //                  (0) is not alive when this is set
+    //   session_touch: a ping from the client counts as use of the session, which keeps it from
+    //                  idling out while the page only watches; false: the session is gone
+    std::function<bool(std::uint64_t session)> session_alive;
+    std::function<bool(std::uint64_t session)> session_touch;
+    std::uint32_t session_check_ms = 1000;
 };
 
 struct HubCounters {
@@ -63,6 +75,7 @@ struct HubCounters {
     std::uint64_t slow_disconnects = 0;  // of those, the ones that were disconnected
     std::uint64_t client_messages  = 0;  // received
     std::uint64_t client_errors    = 0;  // of them, the ones the protocol refused
+    std::uint64_t session_ended    = 0;  // connections closed because their session ended
 };
 
 // One open connection, as the counters of the hub see it.
@@ -80,7 +93,7 @@ public:
 
     // `admit` decides on each upgrade (the application's chain of middleware: who may connect); a
     // null one admits all. `clock` is for tests.
-    explicit Hub(const HubOptions& options, Admit admit = Admit(), Clock clock = Clock());
+    explicit Hub(HubOptions options, Admit admit = Admit(), Clock clock = Clock());
 
     // ---- http::IWsHandler
     http::WsAdmission admit(const http::Request& request) override;
@@ -92,6 +105,7 @@ public:
     // ---- IFrameSink
     bool has_listeners() const override { return open_.load() > 0; }
     void publish(const std::string& frame) override;
+    void on_tick() override;
 
     HubCounters counters() const;
     std::vector<HubConnectionInfo> connections() const;
@@ -106,6 +120,8 @@ private:
     };
 
     bool note_frame(Entry* entry, http::WsSend result, std::chrono::steady_clock::time_point now);
+    // Marks the connection as ended with its session, once. True if this call did.
+    bool mark_session_ended(std::uint64_t connection_id);
 
     const HubOptions options_;
     const Admit admit_;
@@ -115,6 +131,8 @@ private:
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> entries_;  // by id: a fixed order
     HubCounters counters_;
+    bool swept_ = false;  // under mutex_
+    std::chrono::steady_clock::time_point swept_at_;
 };
 
 }  // namespace telemetry

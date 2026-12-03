@@ -2,8 +2,8 @@
 Embedded web HMI for ARM Linux devices, served by a lightweight C++ server that coexists with real-time workloads. Configurable resource profiles, lock-free RT↔web bridge, PREEMPT_RT-aware, with unit tests and ARM cross-compilation.
 
 **Status: early.** The web side runs end to end against a simulated real-time process: a
-browser shows the real-time side's status, served by a C++ daemon that reads it through
-shared memory. There is no target hardware, and the project is planned to close at `1.0.0` without
+browser shows the real-time side's status and telemetry, and an operator that has signed in sends
+it commands, all through a C++ daemon that reads and writes it through shared memory. There is no target hardware, and the project is planned to close at `1.0.0` without
 one: the property it is named for (the web side not disturbing a real-time deadline) is **designed
 for and not measured on any board**, and no release claims it as measured. What was tested, what was not,
 and the procedure for whoever has a board, are in [`docs/hardware-validation.md`](docs/hardware-validation.md)
@@ -28,9 +28,9 @@ and the procedure for whoever has a board, are in [`docs/hardware-validation.md`
   through the bridge and serves the API and the front end over HTTP
   (cpp-httplib behind our own `IHttpServer`, with our own router and middleware
   chain). It starts whether or not the real-time process is running, shows which,
-  and follows it when it goes away and comes back. Loopback by default, no
-  authentication yet, stops cleanly on `SIGTERM`. `webhmid --help`.
-- **The API** (`/api/v1/health`, `/version`, `/status`), described by
+  and follows it when it goes away and comes back. Loopback by default, with no login
+  there and one (`auth.mode: "password"`) for anything else, stops cleanly on `SIGTERM`. `webhmid --help`.
+- **The API** (`/api/v1/health`, `/version`, `/status`, `/commands`, and `/auth/*`), described by
   [`docs/api/openapi.json`](docs/api/openapi.json). A test holds the server to
   that document from both sides: every response it can give validates against
   it, and nothing is served that it does not describe.
@@ -41,8 +41,25 @@ and the procedure for whoever has a board, are in [`docs/hardware-validation.md`
   nobody else's time), and a protocol with a version, described by
   [`docs/api/telemetry-websocket.md`](docs/api/telemetry-websocket.md) and held to by the tests. The
   design is [ADR-0007](docs/adr/0007-websocket-layer-and-telemetry-pump.md).
+- **Who may ask, and what they may do** ([ADR-0008](docs/adr/0008-authentication-sessions-and-commands.md)):
+  a login with the roles `viewer` (reads) and `operator` (also sends commands), the passwords hashed
+  with PBKDF2-HMAC-SHA256 (own code, checked against published vectors on every architecture; the
+  file is made with `webhmi-passwd`), sessions in an `HttpOnly`, `SameSite=Strict` cookie that end
+  by idleness and by age, and a lock on a client that fails again and again. What a browser can be
+  made to do is refused (`Host` and `Origin` checks, `Content-Type`, no CORS, a `Content-Security-Policy`
+  with no inline script), and the WebSocket is bound to its session. A request that changes anything,
+  and every refusal, is written to an **audit** (`audit.path`: one JSON line each, a bounded queue and a
+  writer thread, so that a slow disk costs lines and never a request or the real-time side). The
+  daemon speaks plain HTTP: **for anything but the loopback put a proxy that ends TLS in front of it**
+  ([`deploy/README.md`](deploy/README.md)); the configuration refuses an open listener with no login.
+  The units are hardened (`scripts/verify-units.sh` scores them), and the parsers and the whole
+  middleware chain are fuzzed (`tests/fuzz/`, with a corpus that replays as a test in every build).
+- **The commands** (`POST /api/v1/commands`): `nop`, `set_mode` and `reset_counters`, for an `operator`,
+  into the command channel of the bridge. A command is **not** queued for a real-time side that is
+  not running or not publishing (503), a full queue is a 503 with `Retry-After`, and what the real-time
+  side did with it is in the counters of `/status`; each one is in the audit with who sent it.
 - **The front end** (`web/`: Preact, Vite and TypeScript, within a budget of 50 KB
-  gzip, today 13 KB): status, telemetry and system views, built into static files that
+  gzip, today 16 KB): status, telemetry, control and system views and a login, built into static files that
   `webhmid` serves precompressed. Node is for building and testing it and is never
   on the device. See [`web/README.md`](web/README.md), which also describes the
   mock of the API for developing without the device, and
@@ -127,9 +144,11 @@ not replace testing on the target.
 ## Testing the whole path
 
 `ctest` runs the unit tests and starts `webhmid` and the simulator as processes of their
-own. The check that a real browser shows the real-time side, on the host and under QEMU
+own. The check that a real browser shows the real-time side, signs in, sends a command that
+the simulator carries out and is refused what a viewer may not do, on the host and under QEMU
 with the ARM builds, is `web/e2e/smoke.mjs` (see [`web/README.md`](web/README.md)); CI
-runs it for the host, armv7 and aarch64.
+runs it for the host, armv7 and aarch64. The fuzz targets are built and run by
+`scripts/fuzz.sh` (Clang), and their corpus is replayed by `ctest` everywhere.
 
 ## Static checks
 
@@ -141,6 +160,26 @@ clang-format in place first. Needs `clang`, `clang-format`, `clang-tidy`,
 `cppcheck` and `ninja`; CI uses the versions of Ubuntu 24.04 (LLVM 18,
 cppcheck 2.13), and other versions can report different findings. The checks
 are blocking: `.clang-tidy` treats every warning as an error.
+
+## Limits of what is built
+
+Written here so that nobody has to find them out. The details and the procedure to close each one are in
+[`docs/hardware-validation.md`](docs/hardware-validation.md) and in the ADRs.
+
+- **No board.** Nothing was run on target hardware: the code is built for armv7 and aarch64 and its tests
+  run under QEMU user-mode, which proves it compiles and behaves, and nothing about timing. The
+  real-time coexistence is designed for and not measured.
+- **No TLS in the daemon.** It listens on the loopback by default; across a network it goes behind a proxy
+  that ends TLS ([`deploy/README.md`](deploy/README.md)), and then `server.trust_forwarded_for` and
+  `server.allowed_hosts` say how to read the proxy. The daemon sends no `Strict-Transport-Security`.
+- **Accounts are simple on purpose:** two roles, no multi-factor, no lock per user (a client address is
+  what is throttled), no way to change a password from the page (`webhmi-passwd`, then a restart), and
+  the sessions are in memory, so a restart ends them. The iterations of the password hash are 600 000 by
+  default and were not timed on a board: calibrate them there (`webhmi-passwd --calibrate MS`).
+- **The systemd units were verified, not started**: `systemd-analyze verify` and a score of their
+  exposure run in CI; no real `systemd` booted them.
+- **Fuzzing covers our parsers and chain**, not the HTTP parser and WebSocket framing of cpp-httplib,
+  which are a third party's.
 
 ## License
 

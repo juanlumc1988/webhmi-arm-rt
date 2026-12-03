@@ -32,6 +32,11 @@ struct ApiConfig {
     std::uint64_t stale_after_ms = 1000;
 };
 
+// Whether the RT side is there and has published a status that is not older than `stale_after_ms`
+// (the "ok" of `rt.state`). What a command is held to: it is not queued for a process that is not
+// running, since it would be carried out whenever it came back.
+bool rt_is_current(const BridgeSnapshot& snapshot, std::uint64_t stale_after_ms);
+
 // Adds the endpoints to `router`. `reader` must outlive the router. Returns
 // false if a route could not be added (one of them already is registered).
 bool register_routes(http::Router* router, IBridgeReader* reader, const ApiConfig& config);

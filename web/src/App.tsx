@@ -4,6 +4,9 @@
 
 import { useEffect, useState } from 'preact/hooks';
 
+import { useSession } from './hooks/useSession';
+import { ControlView } from './views/ControlView';
+import { LoginView } from './views/LoginView';
 import { StatusView } from './views/StatusView';
 import { SystemView } from './views/SystemView';
 import { TelemetryView } from './views/TelemetryView';
@@ -11,6 +14,7 @@ import { TelemetryView } from './views/TelemetryView';
 const VIEWS = [
   { id: 'status', label: 'Status' },
   { id: 'telemetry', label: 'Telemetry' },
+  { id: 'control', label: 'Control' },
   { id: 'system', label: 'System' },
 ] as const;
 
@@ -24,6 +28,7 @@ function viewFromHash(hash: string): ViewId {
 }
 
 export function App() {
+  const { state, signIn, signOut, retry } = useSession();
   const [view, setView] = useState<ViewId>(() => viewFromHash(window.location.hash));
 
   useEffect(() => {
@@ -31,6 +36,28 @@ export function App() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  // Nothing of the daemon is shown to someone who is not known to it: the first thing the page
+  // does is ask who it is talking to.
+  if (state.phase === 'checking') {
+    return <p role="status">Asking the daemon…</p>;
+  }
+  if (state.phase === 'unreachable') {
+    return (
+      <main>
+        <p role="alert" class="banner banner-error">
+          The daemon does not answer ({state.error.message}).
+        </p>
+        <button type="button" onClick={retry}>
+          Try again
+        </button>
+      </main>
+    );
+  }
+  if (state.phase === 'login') {
+    return <LoginView notice={state.notice} onSubmit={signIn} />;
+  }
+  const { session } = state;
 
   return (
     <>
@@ -47,10 +74,21 @@ export function App() {
             </a>
           ))}
         </nav>
+        {session.auth === 'password' && (
+          <p class="who">
+            <span>
+              {session.user} ({session.role})
+            </span>{' '}
+            <button type="button" onClick={() => void signOut()}>
+              Sign out
+            </button>
+          </p>
+        )}
       </header>
       <main>
         {view === 'status' && <StatusView />}
         {view === 'telemetry' && <TelemetryView />}
+        {view === 'control' && <ControlView session={session} />}
         {view === 'system' && <SystemView />}
       </main>
     </>

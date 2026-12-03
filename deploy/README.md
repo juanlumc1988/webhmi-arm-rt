@@ -15,7 +15,8 @@ deploy/
 │   ├── webhmid-dedicated.service     cores to spare, real-time side isolated
 │   ├── webhmid-shared.service        real-time side present, resources medium (the default)
 │   ├── webhmid-minimal.service       a demanding real-time side, little CPU and RAM
-│   └── examples/cpu-affinity.conf    a drop-in: which CPUs the web side may use
+│   ├── examples/cpu-affinity.conf    a drop-in: which CPUs the web side may use
+│   └── examples/proxy-on-another-host.conf   a drop-in: the address of a proxy that is not on this machine
 └── etc/webhmi.json                   the configuration file the units read
 ```
 
@@ -37,9 +38,108 @@ by the group `webhmi` (`CreateOptions::mode = 0660`, `group_id` the id of that g
 the default 0600 of two processes of one user. The web side starts without it and shows
 `rt.state: "disconnected"` until it appears.
 
-**The address.** Every profile listens on `127.0.0.1`. There is no authentication until M6, so
-reaching the HMI from the network is a decision (`server.listen` in `/etc/webhmi/webhmi.json`, or a
-reverse proxy that does the authentication), not a default.
+**The address.** Every profile listens on `127.0.0.1`, and the daemon does not start with
+`auth.mode: "none"` on any other address. Reaching the HMI from the network goes through a proxy that
+terminates TLS (below), or is a decision that asks for a login and the names the server answers
+to (`auth.mode: "password"`, `server.allowed_hosts`), and the daemon then warns that the password
+travels in clear.
+
+## Who may ask, and the proxy in front
+
+The daemon has no TLS of its own ([ADR-0006](../docs/adr/0006-scope-without-target-hardware.md)) and asks
+for a login ([ADR-0008](../docs/adr/0008-authentication-sessions-and-commands.md)). In front, on the same
+machine, a proxy terminates TLS; the daemon stays on the loopback.
+
+1. **Make the users**, owned by the user the daemon runs as, not readable by anyone else (the daemon
+   refuses a file that is not):
+
+   ```console
+   # webhmi-passwd --user ana --role operator --calibrate 800 >> /etc/webhmi/users
+   # chown webhmi:webhmi /etc/webhmi/users && chmod 600 /etc/webhmi/users
+   ```
+
+   `--calibrate MS` picks the iterations of the hash for about that time on this board. A check of a
+   password is that long of work for one core, and only one is made at a time.
+
+2. **Tell the daemon** (`/etc/webhmi/webhmi.json`): who may ask, the name the clients type, and that
+   the connections come from a proxy on this machine, so that the client's address is the proxy's
+   `X-Forwarded-For`:
+
+   ```json
+   {
+     "server": { "allowed_hosts": ["hmi.example"], "trust_forwarded_for": true },
+     "auth": { "mode": "password", "credentials_file": "/etc/webhmi/users" }
+   }
+   ```
+
+   `auth.cookie_secure` stays on: the browser talks TLS to the proxy, and the session cookie is
+   `Secure`, `HttpOnly` and `SameSite=Strict`.
+
+3. **Configure the proxy.** What the daemon needs from it, whichever it is:
+
+   * terminate TLS, and add `Strict-Transport-Security` (the daemon does not: it does not know of the
+     TLS);
+   * **keep `Host`** as the client sent it. The daemon refuses a `Host` that is not in
+     `allowed_hosts` (403): that is what stops a page of another site from reaching the device by
+     pointing its own name at it, and a proxy that rewrites `Host` to `127.0.0.1:8080` would defeat
+     it (and be refused if the list does not have it);
+   * pass the client's address in `X-Forwarded-For`. The daemon reads the **last** entry, the one the
+     proxy appended, and only from a connection from the loopback; what the client wrote first is
+     never believed;
+   * pass `Origin` as it came (the daemon compares it with `Host`, the scheme aside), and keep the
+     `Cookie` header;
+   * upgrade `/api/v1/telemetry` to a WebSocket, with a read timeout **longer than the session's idle
+     time** (`auth.session_idle_s`, 900 by default), because a stream that is paused (the real-time side
+     stopped) is silent and the proxy would otherwise end it after its default minute.
+
+   nginx:
+
+   ```nginx
+   server {
+       listen 443 ssl http2;
+       server_name hmi.example;
+       ssl_certificate     /etc/ssl/hmi.example.pem;
+       ssl_certificate_key /etc/ssl/hmi.example.key;
+       add_header Strict-Transport-Security "max-age=31536000" always;
+
+       location / {
+           proxy_pass         http://127.0.0.1:8080;
+           proxy_http_version 1.1;
+           proxy_set_header   Host $host;
+           proxy_set_header   X-Forwarded-For $remote_addr;   # replaces what the client sent
+       }
+       location /api/v1/telemetry {
+           proxy_pass         http://127.0.0.1:8080;
+           proxy_http_version 1.1;
+           proxy_set_header   Host $host;
+           proxy_set_header   X-Forwarded-For $remote_addr;
+           proxy_set_header   Upgrade $http_upgrade;
+           proxy_set_header   Connection "upgrade";
+           proxy_read_timeout 3600s;                          # more than auth.session_idle_s
+       }
+   }
+   ```
+
+   Caddy (which keeps `Host`, adds the client to `X-Forwarded-For`, upgrades WebSockets and has no
+   read timeout of its own):
+
+   ```caddyfile
+   hmi.example {
+       header Strict-Transport-Security "max-age=31536000"
+       reverse_proxy 127.0.0.1:8080
+   }
+   ```
+
+4. **What the daemon owes the proxy is tested** (`tests/unit/test_daemon.cpp`, `test_http_guard.cpp`):
+   `Host` is checked by name and not by port, the last `X-Forwarded-For` entry is the client's and only
+   when the peer is the loopback and the setting is on, `Origin` of the page's own host is let through
+   and any other is not, an upgrade has the same checks as a request, and a connection ends with its
+   session.
+
+What is not covered, and is the proxy's: TLS itself, HSTS, limits of the rate of requests, and the
+protection of the proxy's own port. The daemon throttles the logins by client address (five failures,
+then a wait that doubles to a minute); behind a proxy that does not pass the client's address every
+client is one, which is conservative.
 
 ## What each unit says, and why twice
 
@@ -65,22 +165,53 @@ with the real real-time load (roadmap E7). `RLIMIT_DATA` (`resources.memory_limi
 on address space, with the stacks of the threads, and is not the same as `MemoryMax=`, which is on
 the memory in use.
 
-The sandbox is `NoNewPrivileges`, no capabilities, a read-only system (`/dev/shm` stays writable:
-it is the bridge), no home, a private `/tmp`, no kernel tunables, modules or cgroups, only IP and
-Unix sockets, no real-time scheduling (`RestrictRealtime=`) and one syscall architecture. It is
-the starting set; the hardening of M6 (E6) completes it and tests it on a real systemd.
+### The sandbox
+
+Every unit runs the daemon with:
+
+* **no privileges**: not root (`User=webhmi`), `NoNewPrivileges`, an empty capability bounding set, no
+  SUID/SGID files created (`RestrictSUIDSGID`), no real-time scheduling (`RestrictRealtime`), no
+  namespaces (`RestrictNamespaces`), no memory that is writable and executable
+  (`MemoryDenyWriteExecute`) and one system-call architecture;
+* **a read-only system**: `ProtectSystem=strict`, no home, a private `/tmp`, no kernel tunables,
+  modules, logs or cgroups, no clock or hostname to change, `/proc` showing only the daemon's own
+  processes (`ProtectProc=invisible`, `ProcSubset=pid`; a systemd older than 247 ignores both with a
+  warning). Writable: `/dev/shm`, which is the bridge, and `/var/log/webhmi` (`LogsDirectory=`, mode
+  0750), which is where `audit.path` goes: set it to `/var/log/webhmi/audit.log`. Files it creates
+  are `0600` (`UMask=0077`);
+* **a system-call filter**: `SystemCallFilter=@system-service`, which refuses with `EPERM` (not a
+  signal: a library that tries a newer call falls back to an older one). It is not a guess: the
+  daemon was run under `strace -f` with the simulator, a login, the front end, an audit log and
+  telemetry, and every call it made is in the group (`systemd-analyze syscall-filter @system-service`
+  lists them). Whoever adds a call the group does not have, or runs the daemon on another C
+  library, repeats that run;
+* **a network that is the machine's own**: only `AF_INET`, `AF_INET6` and `AF_UNIX`, and
+  `IPAddressDeny=any` with `IPAddressAllow=localhost`, which is what a daemon behind a proxy on the
+  same machine needs. A proxy on another one is a drop-in that adds its address
+  (`examples/proxy-on-another-host.conf`);
+* **no device nodes** but the usual ones (`DevicePolicy=closed`). `PrivateDevices=` and
+  `PrivateUsers=` are left out: the first gives the service a `/dev` of its own, and the bridge is a
+  file of the shared `/dev/shm`; the second makes the owners of the files the daemon checks (the
+  users file) look like somebody else's.
+
+`systemd-analyze security --offline` scores each unit at **1.5** (0 is nothing exposed, 10 all of it;
+before E6.3 it was 4.6). What is left is what the daemon is for: the network of the host, the users it
+runs beside, and `localhost` as the one allowed address.
 
 ## What is checked, and what is not
 
 * **In CI, on every change:** `scripts/verify-units.sh` runs `systemd-analyze verify` on every unit,
-  with and without the drop-in, and fails on *any* output, because systemd only warns about an
+  with and without the drop-ins, scores it with `systemd-analyze security --offline` and fails above
+  2.0 (systemd 254 or later), and fails on *any* output of `verify`, because systemd only warns about an
   unknown directive or a value out of range and then exits 0 (a directive that is ignored is a limit
   that is not there). `tests/unit/test_deploy_units.cpp` keeps the units consistent with the
   profiles: the niceness is the profile's, the descriptors and tasks leave the room the daemon needs
   and not four times more, a smaller profile never gets more than a larger one, nothing offers a
-  real-time policy, a capability or root, and the configuration file is valid under every profile.
+  real-time policy, a capability or root, every directive of the sandbox is there, and the
+  configuration file is valid under every profile.
 * **Not checked here:** that the units *run* on a real systemd, on a board, with the real-time
-  side. `verify` was run with systemd 255, which is what CI has; `AllowedCPUs=` needs 244 or later
+  side: this environment has no systemd as init, so the filter was checked against the calls the daemon
+  makes (above), not by running the service under it. `verify` was run with systemd 255, which is what CI has; `AllowedCPUs=` needs 244 or later
   and the board's systemd has to be checked against that. The units need the unified cgroup
   hierarchy (v2): on the legacy one `MemoryMax=` and `CPUWeight=` do not apply. The behaviour with
   the kernel options below is for the hardware gate (E7.4).

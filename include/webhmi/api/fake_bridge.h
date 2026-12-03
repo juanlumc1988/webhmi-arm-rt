@@ -2,7 +2,7 @@
 // Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
 // real-time workloads.
 //
-// An IBridgeReader that returns whatever a test sets, so the API can be
+// An IBridgeReader and IBridgeCommander that return whatever a test sets, so the API can be
 // exercised for every state of the RT side without one.
 
 #ifndef WEBHMI_API_FAKE_BRIDGE_H
@@ -10,8 +10,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <mutex>
+#include <vector>
 
 #include "webhmi/api/bridge_reader.h"
 #include "webhmi/bridge/contract.h"
@@ -19,7 +21,7 @@
 namespace webhmi {
 namespace api {
 
-class FakeBridge final : public IBridgeReader {
+class FakeBridge final : public IBridgeReader, public IBridgeCommander {
 public:
     BridgeSnapshot read() override {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -59,6 +61,35 @@ public:
         snapshot_ = snapshot;
     }
 
+    // ---- IBridgeCommander: records what was asked and answers what the test says.
+    struct SentCommand {
+        bridge::CommandType type;
+        std::int64_t argument;
+        std::uint32_t id;
+    };
+
+    CommandReceipt send(bridge::CommandType type, std::int64_t argument) override {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        CommandReceipt receipt;
+        receipt.outcome = command_outcome_;
+        if (command_outcome_ == CommandOutcome::kRtUnavailable) {
+            return receipt;
+        }
+        receipt.id = next_id_++;
+        if (command_outcome_ == CommandOutcome::kQueued) {
+            sent_.push_back({type, argument, receipt.id});
+        }
+        return receipt;
+    }
+    void set_command_outcome(CommandOutcome outcome) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        command_outcome_ = outcome;
+    }
+    std::vector<SentCommand> sent_commands() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return sent_;
+    }
+
     // How many times read() has been called.
     int reads() const {
         const std::lock_guard<std::mutex> lock(mutex_);
@@ -69,8 +100,11 @@ private:
     mutable std::mutex mutex_;
     BridgeSnapshot snapshot_;
     std::deque<bridge::TelemetryEvent> events_;
-    int reads_  = 0;
-    int drains_ = 0;
+    int reads_                      = 0;
+    int drains_                     = 0;
+    CommandOutcome command_outcome_ = CommandOutcome::kQueued;
+    std::uint32_t next_id_          = 1;
+    std::vector<SentCommand> sent_;
 };
 
 }  // namespace api

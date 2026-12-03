@@ -6,11 +6,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <utility>
 
 #include "webhmi/api/bridge_reader.h"
 #include "webhmi/bridge/clock.h"
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/contract.h"
 #include "webhmi/bridge/seqlock.h"
 #include "webhmi/bridge/shm_region.h"
@@ -58,6 +60,34 @@ std::size_t ShmBridgeReader::drain_telemetry(bridge::TelemetryEvent* out, std::s
     return taken;
 }
 
+CommandReceipt ShmBridgeReader::send(bridge::CommandType type, std::int64_t argument) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    CommandReceipt receipt;
+    if (!region_.valid()) {
+        sender_.reset();
+        return receipt;  // kRtUnavailable: there is no ring to queue into
+    }
+    if (!sender_) {
+        sender_ = std::make_unique<bridge::CommandSender>(&region_.commands(), next_command_id_);
+    }
+    std::uint32_t id             = 0;
+    const bridge::SendResult res = sender_->send(type, argument, &id);
+    next_command_id_             = id + 1 == 0 ? 1 : id + 1;  // 0 is never an id
+    receipt.id                   = id;
+    switch (res) {
+    case bridge::SendResult::kQueued:
+        receipt.outcome = CommandOutcome::kQueued;
+        break;
+    case bridge::SendResult::kInvalid:
+        receipt.outcome = CommandOutcome::kInvalid;
+        break;
+    case bridge::SendResult::kFull:
+        receipt.outcome = CommandOutcome::kQueueFull;
+        break;
+    }
+    return receipt;
+}
+
 BridgeSnapshot ShmBridgeReader::read() {
     const std::lock_guard<std::mutex> lock(mutex_);
     const std::uint64_t now = clock_();
@@ -78,6 +108,7 @@ BridgeSnapshot ShmBridgeReader::read() {
         last_attempt_ns_ = now;
         bridge::SharedRegion fresh;
         if (bridge::SharedRegion::attach(options_.region_name.c_str(), &fresh, 0).ok()) {
+            sender_.reset();  // it points into the mapping that is about to go
             region_  = std::move(fresh);
             snapshot = read_locked(now);
         }

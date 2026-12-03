@@ -136,7 +136,8 @@ TEST(ConfigProfiles, TheResolvedProfilesAreTheGoldenFiles) {
 TEST(ConfigProfiles, AnOverrideLaidOverAProfileIsAlsoAGoldenFile) {
     const LoadResult r = load_config(R"({
         "profile": "minimal",
-        "server": { "listen": "0.0.0.0", "port": 9090 },
+        "server": { "listen": "127.0.0.2", "port": 9090, "allowed_hosts": ["hmi.example"],
+                     "trust_forwarded_for": true },
         "resources": { "cpu_affinity": [2, 3] },
         "frontend": { "static_dir": "/usr/share/webhmi/web" }
     })");

@@ -43,12 +43,16 @@
 #include <string>
 
 #include "webhmi/api/shm_bridge_reader.h"
+#include "webhmi/audit/audit_log.h"
 #include "webhmi/config/config.h"
 #include "webhmi/http/auth.h"
 #include "webhmi/http/httplib_server.h"
 #include "webhmi/http/router.h"
 #include "webhmi/http/static_site.h"
 #include "webhmi/platform/os_resources.h"
+#include "webhmi/security/login.h"
+#include "webhmi/security/role.h"
+#include "webhmi/security/session.h"
 #include "webhmi/telemetry/hub.h"
 #include "webhmi/telemetry/pump.h"
 
@@ -65,12 +69,18 @@ public:
     // Makes the authenticator for a mode named in the configuration. The default is the
     // one in http/auth.h; a different one is for tests, which prove that what an
     // authenticator refuses is refused for the API and the front end alike.
-    using AuthFactory = std::function<std::unique_ptr<http::IAuthenticator>(const std::string& mode,
-                                                                            std::string* error)>;
+    // (The mode `password` is not made by it: that one needs the users and the sessions, and the
+    // daemon builds it.)
+    using AuthFactory = std::function<std::unique_ptr<http::IAuthenticator>(
+        const std::string& mode, security::Role anonymous, std::string* error)>;
 
     struct Dependencies {
         Log log;
         AuthFactory auth_factory = http::make_authenticator;
+
+        // How a password is checked against its hash. Empty is the real check, which costs
+        // seconds on a small core; the tests of what surrounds the check put a quick one.
+        security::LoginService::Verify verify_password;
 
         // What puts the resource settings into effect on the process. Null applies none: the
         // tests of the daemon in a process of their own use that, or a fake; the program passes
@@ -107,6 +117,11 @@ public:
         return pump_ ? pump_->counters() : telemetry::PumpCounters();
     }
 
+    // What the audit log has taken in, written and dropped; zeros if there is none.
+    audit::AuditCounters audit_counters() const {
+        return audit_log_ ? audit_log_->counters() : audit::AuditCounters();
+    }
+
 private:
     // The steps of start(), each of which says why it failed.
     bool apply_process_resources(const config::Config& config, std::string* error) const;
@@ -118,6 +133,13 @@ private:
     // all the others, is destroyed first; stop() does it explicitly anyway.
     std::unique_ptr<api::ShmBridgeReader> reader_;
     std::unique_ptr<http::IAuthenticator> authenticator_;
+    std::unique_ptr<security::SessionStore> sessions_;  // password mode
+    std::unique_ptr<security::LoginThrottle> throttle_;
+    std::unique_ptr<security::LoginService> login_;
+    // The record of who asked what, when there is a path for it. The log is destroyed before the
+    // file it writes to, and both after the server whose threads call it.
+    std::unique_ptr<audit::RotatingFile> audit_output_;
+    std::unique_ptr<audit::AuditLog> audit_log_;
     http::StaticSite site_;
     http::Router router_;
     http::Handler handler_;

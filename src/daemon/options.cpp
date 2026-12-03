@@ -71,7 +71,7 @@ std::string usage_text() {
            "  --region NAME      shared-memory region of the real-time process\n"
            "  --stale-ms N       a status older than this is stale\n"
            "  --static-dir DIR   serve the front end found in DIR, read once at start\n"
-           "  --auth MODE        authentication mode (none is the only one yet)\n"
+           "  --auth MODE        authentication mode: none or password\n"
            "\n"
            "  --version          print the version and exit\n"
            "  --help             this text\n"

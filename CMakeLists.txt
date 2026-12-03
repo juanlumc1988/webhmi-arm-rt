@@ -8,6 +8,10 @@ project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
 option(WEBHMI_BUILD_TESTS  "Build the unit tests" ON)
 option(WEBHMI_BUILD_SERVER "Build the HTTP server and the daemon" ON)
 option(WEBHMI_WERROR      "Treat warnings as errors" OFF)
+# The libFuzzer programs of tests/fuzz (docs/adr/0008, section 7). Clang only, and meant to be
+# configured with -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined,fuzzer-no-link" so that what they
+# call is instrumented too. The replay of the corpus is an ordinary test and needs none of this.
+option(WEBHMI_FUZZ        "Build the libFuzzer targets (Clang)" OFF)
 # The Mongoose adapter of the server spike (E5.3, docs/adr/0005). Off by default and never part of
 # the product's build: Mongoose is GPL-2.0-only or commercial, which is not compatible with
 # distributing this project's binaries under Apache-2.0 (D1). Fetched at configure time, pinned by
@@ -44,7 +48,7 @@ endfunction()
 
 # Static only: the target is an embedded device, and a shared library would
 # add a loader dependency and an ABI surface nobody asked for.
-add_library(webhmi_core STATIC src/core/version.cpp)
+add_library(webhmi_core STATIC src/core/version.cpp src/net/address.cpp)
 add_library(webhmi::core ALIAS webhmi_core)
 target_include_directories(webhmi_core PUBLIC include)
 target_compile_definitions(webhmi_core PRIVATE WEBHMI_VERSION_STRING="${PROJECT_VERSION}")
@@ -71,6 +75,21 @@ if(WEBHMI_RT_LIBRARY)
     target_link_libraries(webhmi_bridge PUBLIC ${WEBHMI_RT_LIBRARY})
 endif()
 
+# What the login needs (docs/adr/0008): SHA-256, HMAC, PBKDF2, random bytes and the text
+# encodings of a token and a hash. In the tree, so that no TLS library comes in for it; nothing here
+# uses the HTTP library or the bridge.
+add_library(webhmi_security STATIC
+    src/security/sha256.cpp
+    src/security/random.cpp
+    src/security/password.cpp
+    src/security/credentials.cpp
+    src/security/session.cpp
+    src/security/login.cpp)
+add_library(webhmi::security ALIAS webhmi_security)
+target_include_directories(webhmi_security PUBLIC include)
+target_link_libraries(webhmi_security PUBLIC Threads::Threads)
+webhmi_configure(webhmi_security 17)
+
 # The application's HTTP vocabulary, router and server interface. No HTTP
 # library in here: adapters for those are separate targets.
 add_library(webhmi_http STATIC
@@ -81,12 +100,26 @@ add_library(webhmi_http STATIC
     src/http/static_loader.cpp
     src/http/middleware.cpp
     src/http/auth.cpp
+    src/http/auth_password.cpp
+    src/http/cookie.cpp
     src/http/limits.cpp
+    src/http/guard.cpp
+    src/http/security_headers.cpp
+    src/http/forwarded.cpp
     src/http/audit.cpp
     src/http/ws_support.cpp)
 add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
+target_link_libraries(webhmi_http PUBLIC webhmi::security webhmi::core)
 webhmi_configure(webhmi_http 17)
+
+# The record of who asked what (E6.4, docs/adr/0008): a queue that never makes a request wait, a
+# thread that writes it, and a file that rotates. It is an IAuditSink of the HTTP layer.
+add_library(webhmi_audit STATIC src/audit/audit_log.cpp)
+add_library(webhmi::audit ALIAS webhmi_audit)
+target_include_directories(webhmi_audit PUBLIC include)
+target_link_libraries(webhmi_audit PUBLIC webhmi::http Threads::Threads)
+webhmi_configure(webhmi_audit 17)
 
 # The telemetry of the web side (E4, docs/adr/0007): the pump that takes the RT side's events off the
 # ring and the messages the clients get. It sees the bridge reader as an interface and the
@@ -112,7 +145,7 @@ add_library(webhmi_config STATIC
     src/config/strict_json.cpp)
 add_library(webhmi::config ALIAS webhmi_config)
 target_include_directories(webhmi_config PUBLIC include)
-target_link_libraries(webhmi_config PRIVATE webhmi::bridge nlohmann_json::nlohmann_json)
+target_link_libraries(webhmi_config PRIVATE webhmi::bridge webhmi::core nlohmann_json::nlohmann_json)
 webhmi_configure(webhmi_config 17)
 
 # What the web side asks of the operating system for itself (CPUs, scheduling, niceness,
@@ -150,6 +183,18 @@ add_executable(webhmi-rt-eval tools/rt_eval/main.cpp)
 target_link_libraries(webhmi-rt-eval PRIVATE webhmi::rt_eval)
 webhmi_configure(webhmi-rt-eval 17)
 
+# The tool that makes a user's line for the credentials file (docs/adr/0008). A library, so
+# that it is tested, and the command the operator runs.
+add_library(webhmi_passwd STATIC tools/passwd/passwd.cpp)
+add_library(webhmi::passwd ALIAS webhmi_passwd)
+target_include_directories(webhmi_passwd PUBLIC tools)
+target_link_libraries(webhmi_passwd PUBLIC webhmi::security)
+webhmi_configure(webhmi_passwd 17)
+
+add_executable(webhmi-passwd tools/passwd/main.cpp)
+target_link_libraries(webhmi-passwd PRIVATE webhmi::passwd)
+webhmi_configure(webhmi-passwd 17)
+
 # What the two transports considered for the RT<->web link cost the RT side
 # (docs/adr/0002). A tool, run by hand; the tests only smoke-test it.
 add_executable(webhmi-bench-transport tools/bench_transport/bench_transport.cpp)
@@ -161,11 +206,13 @@ if(WEBHMI_BUILD_SERVER)
     # The API: the endpoints and the reader of the bridge behind them. JSON is
     # included only from the sources, not from the public headers.
     add_library(webhmi_api STATIC
+        src/api/auth_routes.cpp
+        src/api/command_routes.cpp
         src/api/routes.cpp
         src/api/shm_bridge_reader.cpp)
     add_library(webhmi::api ALIAS webhmi_api)
     target_link_libraries(webhmi_api
-        PUBLIC  webhmi::http webhmi::bridge
+        PUBLIC  webhmi::http webhmi::bridge webhmi::audit
         PRIVATE webhmi::core nlohmann_json::nlohmann_json)
     webhmi_configure(webhmi_api 17)
 
@@ -183,7 +230,7 @@ if(WEBHMI_BUILD_SERVER)
         src/daemon/daemon.cpp)
     add_library(webhmi::daemon ALIAS webhmi_daemon)
     target_link_libraries(webhmi_daemon
-        PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge webhmi::config
+        PUBLIC  webhmi::api webhmi::audit webhmi::http webhmi::http_httplib webhmi::bridge webhmi::config
                 webhmi::platform webhmi::telemetry)
     webhmi_configure(webhmi_daemon 17)
 

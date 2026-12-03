@@ -15,6 +15,7 @@ import {
   retryDelay,
 } from '../src/api/telemetryClient';
 import type { TelemetrySnapshot } from '../src/api/telemetryClient';
+import { onUnauthorized } from '../src/api/client';
 import { FakeWebSocket, asWebSocket, frame } from './fake-websocket';
 
 const URL = 'ws://127.0.0.1:8080/api/v1/telemetry';
@@ -277,6 +278,21 @@ describe('when trying again is no use', () => {
       expect(FakeWebSocket.instances.length).toBe(before);
       connection.stop();
     }
+  });
+
+  it('a close of 1008 is also a session that ended, and the page is told so; 1007 is not', () => {
+    const heard = vi.fn();
+    const off = onUnauthorized(heard);
+    make().start();
+    FakeWebSocket.last.open();
+    FakeWebSocket.last.end(1007);
+    expect(heard).not.toHaveBeenCalled();
+    connection.stop();
+    make().start();
+    FakeWebSocket.last.open();
+    FakeWebSocket.last.end(1008);
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
   });
 
   it('an error that says the daemon does not speak this protocol is told as it was, and ends the attempts', async () => {

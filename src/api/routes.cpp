@@ -32,6 +32,15 @@ http::Response json_response(const json& body) {
     return r;
 }
 
+// The status is stamped by the RT side on the bridge's clock, and `read_at_ns` is the same clock on
+// this side. A stamp ahead of the reading (a clock that is not the same one, or a race of
+// nanoseconds) is age 0, not a huge unsigned difference.
+std::uint64_t status_age_ns(const BridgeSnapshot& s) {
+    return (s.has_status && s.read_at_ns > s.status.timestamp_ns)
+               ? s.read_at_ns - s.status.timestamp_ns
+               : 0;
+}
+
 const char* state_name(const BridgeSnapshot& s, std::uint64_t age_ns,
                        std::uint64_t stale_after_ns) {
     if (!s.connected) {
@@ -44,14 +53,7 @@ const char* state_name(const BridgeSnapshot& s, std::uint64_t age_ns,
 }
 
 json status_body(const BridgeSnapshot& s, std::uint64_t stale_after_ns) {
-    // The status is stamped by the RT side on the bridge's clock, and `read_at_ns`
-    // is the same clock on this side. A stamp ahead of the reading (a clock that
-    // is not the same one, or a race of nanoseconds) is age 0, not a huge unsigned
-    // difference.
-    const std::uint64_t age_ns = (s.has_status && s.read_at_ns > s.status.timestamp_ns)
-                                     ? s.read_at_ns - s.status.timestamp_ns
-                                     : 0;
-
+    const std::uint64_t age_ns = status_age_ns(s);
     json rt;
     rt["state"]  = state_name(s, age_ns, stale_after_ns);
     rt["age_ms"] = s.has_status ? json(static_cast<double>(age_ns) / 1e6) : json(nullptr);
@@ -82,6 +84,11 @@ json status_body(const BridgeSnapshot& s, std::uint64_t stale_after_ns) {
 }
 
 }  // namespace
+
+bool rt_is_current(const BridgeSnapshot& snapshot, std::uint64_t stale_after_ms) {
+    return snapshot.connected && snapshot.has_status &&
+           status_age_ns(snapshot) <= stale_after_ms * 1000000ULL;
+}
 
 bool register_routes(http::Router* router, IBridgeReader* reader, const ApiConfig& config) {
     const std::uint64_t stale_after_ns = config.stale_after_ms * 1000000ULL;

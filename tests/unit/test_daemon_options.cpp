@@ -218,9 +218,9 @@ TEST(ResolveConfiguration, AFileIsLaidOverTheProfileAndTheOptionWinsOverTheFiles
 TEST(ResolveConfiguration, EachOverrideChangesOneSettingAndOnlyThat) {
     const config::Config base = config::load_profile("shared").config;
     const config::Config c    = resolved(
-        given({"--listen", "10.0.0.9", "--port", "0", "--threads", "3", "--region", "/other",
+        given({"--listen", "127.0.0.9", "--port", "0", "--threads", "3", "--region", "/other",
                   "--stale-ms", "250", "--static-dir", "/srv/web", "--auth", "none"}));
-    EXPECT_EQ(c.server.listen, "10.0.0.9");
+    EXPECT_EQ(c.server.listen, "127.0.0.9");
     EXPECT_EQ(c.server.port, 0) << "a port of 0 is an override and not an absent one";
     EXPECT_EQ(c.server.threads, 3U);
     EXPECT_EQ(c.bridge.region, "/other");

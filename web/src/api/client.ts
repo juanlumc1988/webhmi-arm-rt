@@ -18,14 +18,37 @@ interface Options {
   timeoutMs?: number;
 }
 
+interface RequestOptions extends Options {
+  method?: 'GET' | 'POST';
+  /** The body of a POST, which is sent as JSON. */
+  body?: unknown;
+  /** Whether a 401 says the session is over (it does, but not for the question of whether there is one). */
+  announce401?: boolean;
+}
+
+// Who wants to know that the daemon says the session is over: one has to sign in again.
+const unauthorizedListeners = new Set<() => void>();
+
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener);
+  return () => unauthorizedListeners.delete(listener);
+}
+
+/** The session is over (a 401 for a request that needed one, or a WebSocket closed for it). */
+export function notifyUnauthorized(): void {
+  for (const listener of [...unauthorizedListeners]) {
+    listener();
+  }
+}
+
 /**
- * One GET of a JSON resource, as the contract describes it. Every way it can go
+ * One request for a JSON resource, as the contract describes it. Every way it can go
  * wrong is an ApiError of a kind the interface can say something about.
  */
-export async function getJson<T>(
+export async function requestJson<T>(
   path: string,
   parse: (value: unknown) => T,
-  { signal, timeoutMs = DEFAULT_TIMEOUT_MS }: Options = {},
+  { method = 'GET', body, announce401 = true, signal, timeoutMs = DEFAULT_TIMEOUT_MS }: RequestOptions = {},
 ): Promise<T> {
   const own = new AbortController();
   let timedOut = false;
@@ -43,9 +66,14 @@ export async function getJson<T>(
     let response: Response;
     try {
       response = await fetch(`${API}/${path}`, {
+        method,
         signal: own.signal,
         cache: 'no-store',
-        headers: { Accept: 'application/json' },
+        headers: {
+          Accept: 'application/json',
+          ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch {
       if (timedOut) {
@@ -58,35 +86,51 @@ export async function getJson<T>(
     }
 
     if (!response.ok) {
-      throw new ApiError('http', await errorMessage(response), response.status);
+      if (response.status === 401 && announce401) {
+        notifyUnauthorized();
+      }
+      throw await errorOf(response);
     }
-    let body: unknown;
+    let answer: unknown;
     try {
-      body = await response.json();
+      answer = await response.json();
     } catch {
       if (timedOut) {
         throw new ApiError('timeout', 'the daemon did not answer in time');
       }
       throw new ApiError('unexpected', 'the daemon sent something that is not JSON');
     }
-    return parse(body);
+    return parse(answer);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onOuterAbort);
   }
 }
 
-// The message of the one error shape of the API, if the daemon sent it.
-async function errorMessage(response: Response): Promise<string> {
+/** One GET of a JSON resource. */
+export const getJson = <T>(path: string, parse: (value: unknown) => T, options: Options = {}): Promise<T> =>
+  requestJson(path, parse, options);
+
+// The error of an answer that is not a success: its message and code, if the daemon sent the one
+// error shape of the API, and how long it says to wait, if it does.
+async function errorOf(response: Response): Promise<ApiError> {
+  const retry = Number(response.headers.get('Retry-After'));
+  const extra: { retryAfterS?: number; code?: string } = {};
+  if (Number.isInteger(retry) && retry > 0) {
+    extra.retryAfterS = retry;
+  }
   try {
-    const body = (await response.json()) as { error?: { message?: unknown } };
+    const body = (await response.json()) as { error?: { message?: unknown; code?: unknown } };
+    if (typeof body.error?.code === 'string') {
+      extra.code = body.error.code;
+    }
     if (typeof body.error?.message === 'string') {
-      return `${response.status}: ${body.error.message}`;
+      return new ApiError('http', `${response.status}: ${body.error.message}`, response.status, extra);
     }
   } catch {
     // Not the shape of the API (a proxy's page, say): the status is all there is.
   }
-  return `${response.status} ${response.statusText}`.trim();
+  return new ApiError('http', `${response.status} ${response.statusText}`.trim(), response.status, extra);
 }
 
 export const getStatus = (options?: Options): Promise<StatusResponse> =>

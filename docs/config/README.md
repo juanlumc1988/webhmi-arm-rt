@@ -33,6 +33,70 @@ with the port, the CPUs and the front end changed. A list (`cpu_affinity`) repla
 profile's list as a whole. `"$schema"` is accepted and ignored: it is how an editor is
 pointed at [the schema](webhmi-config.schema.json).
 
+## Whom the server answers (`server.allowed_hosts`, `server.trust_forwarded_for`)
+
+* `allowed_hosts`: the names a request's `Host` may have, in lower case and without a port; a request
+  with another is refused with 403 whatever the authentication, which is what stops a page of another
+  site from reaching the server by pointing its own name at the device (DNS rebinding). Empty means
+  `localhost`, `127.0.0.1` and `::1`, and it is **required** when `listen` is not the loopback: the
+  names the clients type, or the ones the proxy forwards.
+* `trust_forwarded_for` (default off): behind a proxy on this machine every connection comes from the
+  loopback, and the login throttle and the audit would take all the clients for one. With this on, and
+  only for a connection from the loopback, the client is the **last** entry of `X-Forwarded-For`, the
+  one the proxy appended (the first can be written by the client), if it is an IP address.
+* `auth.mode: "none"` is refused unless `listen` is the loopback (`localhost`, `127.0.0.0/8`, `::1`): a
+  server open to the network that asks nobody is a mistake to catch when the file is read, not at the
+  first request.
+
+## Who may ask (`auth`)
+
+Designed in [ADR-0008](../adr/0008-authentication-sessions-and-commands.md).
+
+* `mode: "none"` (every profile): nobody is asked. A request is anonymous and may do what
+  `anonymous_role` says: `viewer` reads, `operator` also sends commands (for a daemon behind a proxy that
+  does the authentication; by default nothing that changes anything is allowed). It needs a
+  loopback listener.
+* `mode: "password"`: a login with the users of `credentials_file`, which `webhmi-passwd` makes:
+
+  ```console
+  $ webhmi-passwd --user ana --role operator --calibrate 800 >> /etc/webhmi/users
+  $ chmod 600 /etc/webhmi/users
+  ```
+
+  The file is refused unless it belongs to the user the daemon runs as (or root) and is closed to
+  the group and others. It is read at start: a change needs a restart. `--calibrate` picks the iterations
+  of the password hash that take that many milliseconds on this machine (the default is 600 000, which
+  takes seconds on a small core); a login keeps a thread that long, and only one login is computed at a
+  time.
+* `session_idle_s` / `session_max_s`: a session ends after that long without use / since the login.
+  `max_sessions` bounds the table; when it is full, the one used least recently ends. Sessions are in
+  memory: a restart logs everybody out.
+* `cookie_secure` (true): the session cookie is sent over HTTPS only, which is what a browser speaks
+  to the proxy; set it to false only for a daemon reached over plain HTTP.
+* `allowed_origins`: besides the one the request's `Host` names, the origins that may send a request
+  that changes something or open the WebSocket (`https://hmi.example.net`). Written as a browser
+  sends it, because that is how it is compared: lower case, no path, and no port that is the
+  default of the scheme (`:80` for `http`, `:443` for `https`), which a browser leaves out. One
+  written otherwise could never match and is refused.
+
+## What is kept of who asked (`audit`)
+
+Designed in [ADR-0008](../adr/0008-authentication-sessions-and-commands.md), section 6.
+
+* `path` (empty in every profile: no record): an absolute path. The daemon appends one JSON object per
+  line, with a sequence number and a UTC time, to a file that it opens at start (it creates it with
+  mode 0600; an existing one keeps its own): a path it cannot write stops the start, so that a record that was asked for is not quietly missing. A symbolic
+  link in its place is refused. With the units of `deploy/` the place is `/var/log/webhmi/audit.log`.
+* `requests`: `changes` (what is not a GET or a HEAD, and every refusal) or `all`. What is kept of a
+  request is its address, method, path (without the query), status, user and duration: never the body,
+  the headers or the query. A command is kept whatever this says.
+* `max_bytes`, `keep`: the file is moved aside when a write would take it past `max_bytes`
+  (`audit.log` becomes `audit.log.1`, that one `.2`, and the one past `keep` is removed).
+* `queue_entries`: the events that may wait for the disk. **No request waits for the record**: when the
+  queue is full the event is dropped and counted, and the next line written is
+  `{"type":"gap","dropped":N}`, so that a hole is visible. The same line reports what could not be written
+  because the disk refused it. The `seq` of the lines also shows a hole.
+
 ## What is refused
 
 The file is read as strict JSON and a mistake is an error, never a guess. The errors are

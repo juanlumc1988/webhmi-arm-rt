@@ -135,6 +135,8 @@ void Pump::tick() {
         delta.frames = 1;
     }
 
+    sink_->on_tick();
+
     const std::lock_guard<std::mutex> lock(counters_mutex_);
     ++counters_.ticks;
     counters_.frames += delta.frames;

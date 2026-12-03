@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <utility>
 
 #include "webhmi/http/middleware.h"
@@ -31,7 +32,10 @@ Middleware audit_requests(IAuditSink* sink, AuditClock clock) {
     }
     return [sink, clock = std::move(clock)](const Request& request, const Handler& next) {
         const std::uint64_t started = clock();
-        Response response           = next(request);
+        // The steps after this one write who it was into the note, which they find in their copy.
+        Request noted     = request;
+        noted.note        = std::make_shared<RequestNote>();
+        Response response = next(noted);
         if (sink != nullptr) {
             AuditEvent event;
             event.remote_address         = request.remote_address;
@@ -40,6 +44,8 @@ Middleware audit_requests(IAuditSink* sink, AuditClock clock) {
             event.status                 = response.status;
             const std::uint64_t finished = clock();
             event.duration_us            = finished >= started ? finished - started : 0;
+            event.user                   = noted.note->user;
+            event.session                = noted.note->session;
             try {
                 sink->record(event);
             } catch (...) {  // NOLINT(bugprone-empty-catch): a record that cannot be kept must not

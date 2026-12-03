@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "webhmi configuration",
-  "description": "The configuration file of the web side. Every key is optional: the profile named by `profile` (shared if none) supplies what the file does not say, and an object given for a section changes only the keys it contains. This schema is for editors; the program's own validation is authoritative and also checks what a schema cannot say (the threads and WebSockets must not exceed the connections, a CPU may not be listed twice, a memory limit is 0 or enough for the stacks of the threads, the region name's characters). Point an editor at it with a top-level \"$schema\" key, which the program accepts and ignores.",
+  "description": "The configuration file of the web side. Every key is optional: the profile named by `profile` (shared if none) supplies what the file does not say, and an object given for a section changes only the keys it contains. This schema is for editors; the program's own validation is authoritative and also checks what a schema cannot say (the threads and WebSockets must not exceed the connections, a CPU may not be listed twice, a memory limit is 0 or enough for the stacks of the threads, the region name's characters, that a server that does not listen on the loopback names its hosts and asks for a login). Point an editor at it with a top-level \"$schema\" key, which the program accepts and ignores.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -22,7 +22,9 @@
         "max_body_bytes": { "type": "integer", "minimum": 0, "maximum": 16777216, "description": "Larger request bodies are refused with 413." },
         "read_timeout_ms": { "type": "integer", "minimum": 1, "maximum": 600000 },
         "write_timeout_ms": { "type": "integer", "minimum": 1, "maximum": 600000 },
-        "idle_timeout_ms": { "type": "integer", "minimum": 0, "maximum": 600000, "description": "How long a connection may sit between requests; 0 closes it after each response." }
+        "idle_timeout_ms": { "type": "integer", "minimum": 0, "maximum": 600000, "description": "How long a connection may sit between requests; 0 closes it after each response." },
+        "allowed_hosts": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 253 }, "description": "The names a request's Host may have, in lower case and without a port; any other is refused with 403. Empty: localhost, 127.0.0.1 and ::1. Needed when `listen` is not the loopback." },
+        "trust_forwarded_for": { "type": "boolean", "description": "Behind a proxy on this machine: take the client's address from the last X-Forwarded-For entry, when the connection comes from the loopback." }
       }
     },
     "bridge": {
@@ -44,7 +46,25 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "mode": { "type": "string", "minLength": 1, "maxLength": 32, "description": "The authentication mode. `none` is the only one there is yet." }
+        "mode": { "type": "string", "minLength": 1, "maxLength": 32, "description": "`none`: nobody is asked, and every request is anonymous with `anonymous_role` (needs a loopback listener). `password`: a login with the users of `credentials_file`, and a session." },
+        "credentials_file": { "type": "string", "maxLength": 4096, "description": "With `password`: the users, one `name:hash:role` per line (made by `webhmi-passwd`). Must belong to the user the daemon runs as, or root, and be closed to the group and others. Empty with `none`." },
+        "anonymous_role": { "type": "string", "enum": ["viewer", "operator"], "description": "With `none`: what an anonymous request may do. `viewer` reads; `operator` also sends commands, for a deployment where a proxy does the authentication." },
+        "session_idle_s": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "A session ends after this many seconds without use. A message of the page on an open WebSocket is use." },
+        "session_max_s": { "type": "integer", "minimum": 60, "maximum": 604800, "description": "A session ends this many seconds after the login, used or not. At least `session_idle_s`." },
+        "max_sessions": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Sessions kept at once; when it is full the one used least recently ends." },
+        "cookie_secure": { "type": "boolean", "description": "The session cookie is sent over HTTPS only. True behind a proxy that terminates TLS; false for a daemon reached over plain HTTP." },
+        "allowed_origins": { "type": "array", "maxItems": 16, "items": { "type": "string", "maxLength": 270 }, "description": "Origins, as `https://host[:port]`, that may send a request that changes something or open a WebSocket, besides the one the request's Host names." }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "maxLength": 4096, "description": "An absolute path to the file where the record of who asked what is kept, one JSON object per line (mode 0600; a symbolic link in its place is refused). Empty keeps no record. The directory must exist and be writable by the daemon: with the units of `deploy/`, `/var/log/webhmi/audit.log`." },
+        "requests": { "type": "string", "enum": ["changes", "all"], "description": "`changes`: what is not a GET or a HEAD, and every refusal (401, 403, 413, 414, 415, 429, 431). `all`: every request. A command is recorded either way." },
+        "max_bytes": { "type": "integer", "minimum": 4096, "maximum": 1073741824, "description": "The file is moved aside (`audit.log` becomes `audit.log.1`) when a write would take it past this." },
+        "keep": { "type": "integer", "minimum": 1, "maximum": 16, "description": "How many of the old files are kept; the oldest is removed." },
+        "queue_entries": { "type": "integer", "minimum": 16, "maximum": 65536, "description": "Events that may wait for the disk. When the queue is full the next ones are dropped, counted, and the next line written says how many (`type: gap`): a request is never held for the record." }
       }
     },
     "telemetry": {

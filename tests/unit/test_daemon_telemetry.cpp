@@ -32,6 +32,7 @@
 #include "webhmi/http/auth.h"
 #include "webhmi/http/types.h"
 #include "webhmi/http/websocket.h"
+#include "webhmi/security/role.h"
 #include "ws_client.h"
 #include "ws_schema.h"
 
@@ -219,7 +220,7 @@ TEST(DaemonTelemetry, TheUpgradeIsRefusedAsAnyRequestIsByTheAuthentication) {
         }
     };
     Daemon::Dependencies dependencies;
-    dependencies.auth_factory = [](const std::string&,
+    dependencies.auth_factory = [](const std::string&, webhmi::security::Role,
                                    std::string*) -> std::unique_ptr<http::IAuthenticator> {
         return std::make_unique<NeedsAToken>();
     };

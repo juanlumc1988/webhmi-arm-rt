@@ -32,11 +32,29 @@ constexpr Profile kProfiles[] = {
     "max_body_bytes": 262144,
     "read_timeout_ms": 5000,
     "write_timeout_ms": 5000,
-    "idle_timeout_ms": 10000
+    "idle_timeout_ms": 10000,
+    "allowed_hosts": [],
+    "trust_forwarded_for": false
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
-  "auth": { "mode": "none" },
+  "auth": {
+    "mode": "none",
+    "credentials_file": "",
+    "anonymous_role": "viewer",
+    "session_idle_s": 900,
+    "session_max_s": 28800,
+    "max_sessions": 8,
+    "cookie_secure": true,
+    "allowed_origins": []
+  },
+  "audit": {
+    "path": "",
+    "requests": "changes",
+    "max_bytes": 1048576,
+    "keep": 4,
+    "queue_entries": 1024
+  },
   "telemetry": { "rate_hz": 50, "max_websockets": 16, "slow_client": "drop", "slow_client_ms": 5000 },
   "resources": {
     "cpu_affinity": [],
@@ -55,11 +73,29 @@ constexpr Profile kProfiles[] = {
     "max_body_bytes": 16384,
     "read_timeout_ms": 3000,
     "write_timeout_ms": 3000,
-    "idle_timeout_ms": 2000
+    "idle_timeout_ms": 2000,
+    "allowed_hosts": [],
+    "trust_forwarded_for": false
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
-  "auth": { "mode": "none" },
+  "auth": {
+    "mode": "none",
+    "credentials_file": "",
+    "anonymous_role": "viewer",
+    "session_idle_s": 900,
+    "session_max_s": 28800,
+    "max_sessions": 2,
+    "cookie_secure": true,
+    "allowed_origins": []
+  },
+  "audit": {
+    "path": "",
+    "requests": "changes",
+    "max_bytes": 262144,
+    "keep": 2,
+    "queue_entries": 256
+  },
   "telemetry": { "rate_hz": 2, "max_websockets": 1, "slow_client": "disconnect", "slow_client_ms": 3000 },
   "resources": {
     "cpu_affinity": [],
@@ -78,11 +114,29 @@ constexpr Profile kProfiles[] = {
     "max_body_bytes": 65536,
     "read_timeout_ms": 5000,
     "write_timeout_ms": 5000,
-    "idle_timeout_ms": 5000
+    "idle_timeout_ms": 5000,
+    "allowed_hosts": [],
+    "trust_forwarded_for": false
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
-  "auth": { "mode": "none" },
+  "auth": {
+    "mode": "none",
+    "credentials_file": "",
+    "anonymous_role": "viewer",
+    "session_idle_s": 900,
+    "session_max_s": 28800,
+    "max_sessions": 4,
+    "cookie_secure": true,
+    "allowed_origins": []
+  },
+  "audit": {
+    "path": "",
+    "requests": "changes",
+    "max_bytes": 524288,
+    "keep": 3,
+    "queue_entries": 512
+  },
   "telemetry": { "rate_hz": 10, "max_websockets": 4, "slow_client": "disconnect", "slow_client_ms": 5000 },
   "resources": {
     "cpu_affinity": [],

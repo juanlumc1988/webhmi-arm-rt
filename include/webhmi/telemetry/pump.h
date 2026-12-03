@@ -53,6 +53,11 @@ public:
     // Hands over one frame, a complete message. Never blocks, and may be called from the pump's
     // thread only.
     virtual void publish(const std::string& frame) = 0;
+
+    // Called by the pump at the end of every tick, whether there was a frame or not: the thread
+    // that a sink with something to do from time to time (looking at its sessions) has no other
+    // way to get. Never blocks for long; the default does nothing.
+    virtual void on_tick() {}
 };
 
 struct PumpOptions {

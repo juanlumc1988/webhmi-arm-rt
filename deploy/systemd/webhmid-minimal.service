@@ -44,8 +44,8 @@ MemoryMax=32M
 TasksMax=8
 LimitNOFILE=96
 
-# Least privilege: no root, no capabilities, nothing writable but /dev/shm (the bridge), no
-# real-time scheduling (the web side must never compete with the real-time one).
+# Least privilege: no root, no capabilities, nothing writable but /dev/shm (the bridge) and the log
+# directory, no real-time scheduling (the web side must never compete with the real-time one).
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
@@ -58,6 +58,36 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictRealtime=yes
 LockPersonality=yes
 SystemCallArchitectures=native
+
+# More of the same (E6.3, docs/adr/0008 section 7). What the daemon needs from the system is a
+# socket, threads, its own files and the calls that put its priority and limits in place
+# (tests/unit/test_deploy_units.cpp keeps these lines here; scripts/verify-units.sh scores the unit
+# with systemd-analyze security). Unknown to a systemd older than 247, ProtectProc= and ProcSubset=
+# are ignored by it with a warning.
+UMask=0077
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+# No device nodes but the usual ones. PrivateDevices= is left out on purpose: it gives the service a
+# /dev of its own, and the bridge is a file of the shared /dev/shm.
+DevicePolicy=closed
+# The system calls of a common service, which are all the daemon makes (traced with the simulator
+# running, a login, telemetry and the front end). What else is asked for is refused with EPERM and
+# not with a signal, so that a library that tries a newer call falls back to an older one.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# The daemon talks to a proxy on this machine. A proxy on another one is a drop-in
+# (examples/proxy-on-another-host.conf) that says which address.
+IPAddressDeny=any
+IPAddressAllow=localhost
+# Where the record of who asked what (audit.path) goes, writable under ProtectSystem=strict.
+LogsDirectory=webhmi
+LogsDirectoryMode=0750
 
 [Install]
 WantedBy=multi-user.target

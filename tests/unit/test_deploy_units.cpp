@@ -238,6 +238,60 @@ TEST(DeployUnits, EveryUnitRunsWithTheLeastPrivilegeAndAsksForNoRealTime) {
     }
 }
 
+TEST(DeployUnits, EveryUnitIsHardenedAsFarAsTheDaemonAllows) {
+    // What docs/adr/0008 section 7 says and the unit's comment explains, line by line, so that a
+    // directive taken out (or turned into a no) is a test that fails and not a number that goes up
+    // in a score nobody looks at.
+    const std::map<std::string, std::string> required = {
+        {"UMask", "0077"},
+        {"ProtectClock", "yes"},
+        {"ProtectHostname", "yes"},
+        {"ProtectKernelLogs", "yes"},
+        {"ProtectProc", "invisible"},
+        {"ProcSubset", "pid"},
+        {"RestrictNamespaces", "yes"},
+        {"RestrictSUIDSGID", "yes"},
+        {"MemoryDenyWriteExecute", "yes"},
+        {"DevicePolicy", "closed"},
+        {"SystemCallFilter", "@system-service"},
+        {"SystemCallErrorNumber", "EPERM"},
+        {"IPAddressDeny", "any"},
+        {"IPAddressAllow", "localhost"},
+        {"LogsDirectory", "webhmi"},
+        {"LogsDirectoryMode", "0750"},
+    };
+    for (const std::string& profile : kLargestFirst) {
+        const Settings unit = read_service(unit_path(profile));
+        for (const auto& [key, value] : required) {
+            EXPECT_EQ(one(unit, key), value) << profile << ": " << key;
+        }
+        // The two that would stop the daemon from reaching the real-time side: the bridge is a file
+        // of the shared /dev/shm, which a private /dev has no part in, and the daemon must see the
+        // users that own it.
+        EXPECT_FALSE(has(unit, "PrivateDevices")) << profile;
+        EXPECT_FALSE(has(unit, "PrivateUsers")) << profile;
+        // A filter that is a deny list, or has a call added back, is not the one that was traced.
+        EXPECT_EQ(unit.at("SystemCallFilter").size(), 1U) << profile;
+        EXPECT_FALSE(has(unit, "ReadWritePaths"))
+            << profile << ": only the log directory is written";
+    }
+}
+
+TEST(DeployUnits, TheDropInForAProxyOnAnotherHostOnlyAddsAnAddress) {
+    const Settings drop_in =
+        read_service(kDeploy / "systemd" / "examples" / "proxy-on-another-host.conf");
+    ASSERT_EQ(drop_in.size(), 1U) << "it says one thing";
+    ASSERT_TRUE(has(drop_in, "IPAddressAllow"));
+    ASSERT_EQ(drop_in.at("IPAddressAllow").size(), 1U);
+    const std::string address = drop_in.at("IPAddressAllow")[0];
+    EXPECT_NE(address, "any");
+    EXPECT_NE(address, "0.0.0.0/0") << "that is every address";
+    EXPECT_NE(address, "::/0") << "and so is that";
+    EXPECT_EQ(address.find(' '), std::string::npos) << "an address, not a list";
+    // And it does not undo the deny of the units.
+    EXPECT_FALSE(has(drop_in, "IPAddressDeny"));
+}
+
 TEST(DeployUnits, TheConfigurationFileOfTheImageIsValidUnderEveryProfile) {
     const std::string text = read_file(kDeploy / "etc" / "webhmi.json");
     ASSERT_FALSE(text.empty());
@@ -251,6 +305,10 @@ TEST(DeployUnits, TheConfigurationFileOfTheImageIsValidUnderEveryProfile) {
         EXPECT_TRUE(loaded.ok()) << profile << problems;
         EXPECT_EQ(loaded.config.profile, profile);
         EXPECT_EQ(loaded.config.frontend.static_dir, "/usr/share/webhmi/web") << profile;
+        // The record is kept where the unit lets the daemon write: /var/log/<LogsDirectory>.
+        const Settings unit = read_service(unit_path(profile));
+        EXPECT_EQ(loaded.config.audit.path, "/var/log/" + one(unit, "LogsDirectory") + "/audit.log")
+            << profile;
     }
 }
 

@@ -28,6 +28,7 @@
 #include "webhmi/http/router.h"
 #include "webhmi/http/server.h"
 #include "webhmi/http/types.h"
+#include "webhmi/security/role.h"
 
 using namespace webhmi::http;  // NOLINT(google-build-using-namespace)
 using webhmi::testing_support::header_of;
@@ -324,16 +325,20 @@ TEST(Authenticate, EveryRequestIsCheckedNothingIsRemembered) {
 
 TEST(MakeAuthenticator, NoneAllowsAndAnythingElseIsAnErrorNotAnOpenDoor) {
     std::string error;
-    const std::unique_ptr<IAuthenticator> none = make_authenticator("none", &error);
+    const std::unique_ptr<IAuthenticator> none =
+        make_authenticator("none", webhmi::security::Role::kViewer, &error);
     ASSERT_NE(none, nullptr) << error;
     EXPECT_EQ(none->check(get("/")).outcome, AuthResult::Outcome::kAllow);
 
-    for (const char* mode : {"basic", "token", "None", "NONE", "", " none", "none "}) {
+    // "password" is the daemon's to build, with its users and its sessions.
+    for (const char* mode : {"basic", "token", "None", "NONE", "", " none", "none ", "password"}) {
         error.clear();
-        EXPECT_EQ(make_authenticator(mode, &error), nullptr) << "'" << mode << "'";
+        EXPECT_EQ(make_authenticator(mode, webhmi::security::Role::kViewer, &error), nullptr)
+            << "'" << mode << "'";
         EXPECT_NE(error.find("not available"), std::string::npos) << error;
     }
-    EXPECT_EQ(make_authenticator("token", nullptr), nullptr) << "an error text is optional";
+    EXPECT_EQ(make_authenticator("token", webhmi::security::Role::kViewer, nullptr), nullptr)
+        << "an error text is optional";
 }
 
 // ---- limits -------------------------------------------------------------------------
@@ -626,6 +631,55 @@ TEST_F(FullChain, ARequestRefusedByAuthenticationIsRecordedToo) {
     EXPECT_EQ(handler(get("/api/ping")).status, 401);
     ASSERT_EQ(sink_.events().size(), 1U);
     EXPECT_EQ(sink_.events()[0].status, 401);
+}
+
+TEST_F(FullChain, TheRecordSaysWhoAskedWhenAuthenticationKnows) {
+    Identity ana;
+    ana.user    = "ana";
+    ana.role    = webhmi::security::Role::kOperator;
+    ana.session = 42;
+    ScriptedAuthenticator knows(AuthResult::allow(ana));
+    MiddlewareChain chain;
+    chain.use(audit_requests(&sink_));
+    chain.use(authenticate(&knows));
+    const Handler handler = chain.wrap([this](const Request& r) { return router_.dispatch(r); });
+    EXPECT_EQ(handler(get("/api/ping")).status, 200);
+    ASSERT_EQ(sink_.events().size(), 1U);
+    EXPECT_EQ(sink_.events()[0].user, "ana");
+    EXPECT_EQ(sink_.events()[0].session, 42U);
+}
+
+TEST_F(FullChain, TheRecordOfARefusalNamesNobody) {
+    ScriptedAuthenticator denies(AuthResult::unauthorized());
+    MiddlewareChain chain;
+    chain.use(audit_requests(&sink_));
+    chain.use(authenticate(&denies));
+    const Handler handler = chain.wrap([this](const Request& r) { return router_.dispatch(r); });
+    EXPECT_EQ(handler(get("/api/ping")).status, 401);
+    ASSERT_EQ(sink_.events().size(), 1U);
+    EXPECT_EQ(sink_.events()[0].user, "");
+    EXPECT_EQ(sink_.events()[0].session, 0U);
+}
+
+TEST_F(FullChain, TheRecordOfARefusalOfTheRoleSaysWhoWasRefused) {
+    // Someone with a session who asks for what the role does not allow: the answer is a 403 that
+    // says nothing about them, and the record says who it was.
+    Identity bob;
+    bob.user    = "bob";
+    bob.role    = webhmi::security::Role::kViewer;
+    bob.session = 7;
+    ScriptedAuthenticator refuses(AuthResult::forbidden(bob));
+    MiddlewareChain chain;
+    chain.use(audit_requests(&sink_));
+    chain.use(authenticate(&refuses));
+    const Handler handler = chain.wrap([this](const Request& r) { return router_.dispatch(r); });
+    const Response r      = handler(get("/api/ping"));
+    EXPECT_EQ(r.status, 403);
+    EXPECT_EQ(r.body.find("bob"), std::string::npos) << "the answer does not name anyone";
+    ASSERT_EQ(sink_.events().size(), 1U);
+    EXPECT_EQ(sink_.events()[0].status, 403);
+    EXPECT_EQ(sink_.events()[0].user, "bob");
+    EXPECT_EQ(sink_.events()[0].session, 7U);
 }
 
 TEST_F(FullChain, AnAuthenticatorThatFailsIsRecordedAs500) {

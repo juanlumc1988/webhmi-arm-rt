@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 
 #include "webhmi/api/bridge_reader.h"
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/contract.h"
 #include "webhmi/bridge/shm_region.h"
 
@@ -87,9 +88,11 @@ protected:
         return ShmBridgeReader(o, [this] { return now_; });
     }
 
-    bool create_rt_region(SharedRegion* region, std::uint32_t telemetry_slots = 8) {
+    bool create_rt_region(SharedRegion* region, std::uint32_t telemetry_slots = 8,
+                          std::uint32_t command_slots = kDefaultCommandSlots) {
         CreateOptions options;
         options.layout.telemetry_slots = telemetry_slots;
+        options.layout.command_slots   = command_slots;
         return SharedRegion::create(name_.c_str(), options, region).ok();
     }
 
@@ -390,4 +393,150 @@ TEST_F(ShmBridgeReaderTest, WorksWithTheRealClockAndManyThreadsWhileTheRtSidePub
     }
     EXPECT_EQ(torn.load(), 0) << "a status mixing two publishes reached the API";
     EXPECT_GE(reads.load(), kEnoughReads) << "the readers never got to run";
+}
+
+// ---- commands (IBridgeCommander)
+
+TEST_F(ShmBridgeReaderTest, WithNoRegionACommandIsNotQueuedAnywhere) {
+    ShmBridgeReader reader       = make_reader();
+    const CommandReceipt receipt = reader.send(CommandType::kNop, 0);
+    EXPECT_EQ(receipt.outcome, CommandOutcome::kRtUnavailable);
+    EXPECT_EQ(receipt.id, 0U);
+}
+
+TEST_F(ShmBridgeReaderTest, ACommandReachesTheRtSideIntactAndInOrder) {
+    SharedRegion rt;
+    ASSERT_TRUE(create_rt_region(&rt));
+    ShmBridgeReader reader = make_reader();
+    ASSERT_TRUE(reader.read().connected);
+
+    const CommandReceipt a = reader.send(CommandType::kSetMode, 2);
+    const CommandReceipt b = reader.send(CommandType::kResetCounters, 0);
+    ASSERT_EQ(a.outcome, CommandOutcome::kQueued);
+    ASSERT_EQ(b.outcome, CommandOutcome::kQueued);
+    EXPECT_EQ(a.id, 1U);
+    EXPECT_EQ(b.id, 2U);
+
+    CommandReceiver receiver(&rt.commands());
+    Command got{};
+    ASSERT_EQ(receiver.poll(&got), PollResult::kCommand);
+    EXPECT_EQ(got.id, 1U);
+    EXPECT_EQ(got.type, static_cast<std::uint16_t>(CommandType::kSetMode));
+    EXPECT_EQ(got.argument, 2);
+    ASSERT_EQ(receiver.poll(&got), PollResult::kCommand);
+    EXPECT_EQ(got.id, 2U);
+    EXPECT_EQ(got.type, static_cast<std::uint16_t>(CommandType::kResetCounters));
+    EXPECT_EQ(receiver.poll(&got), PollResult::kEmpty);
+}
+
+TEST_F(ShmBridgeReaderTest, ACommandTheContractRefusesIsNeverQueued) {
+    SharedRegion rt;
+    ASSERT_TRUE(create_rt_region(&rt));
+    ShmBridgeReader reader = make_reader();
+    ASSERT_TRUE(reader.read().connected);
+
+    EXPECT_EQ(reader.send(CommandType::kSetMode, kMaxMode + 1).outcome, CommandOutcome::kInvalid);
+    EXPECT_EQ(reader.send(CommandType::kNop, 5).outcome, CommandOutcome::kInvalid);
+    CommandReceiver receiver(&rt.commands());
+    Command got{};
+    EXPECT_EQ(receiver.poll(&got), PollResult::kEmpty);
+}
+
+TEST_F(ShmBridgeReaderTest, AFullRingSaysSoAndRoomFreedByTheRtSideIsUsedAgain) {
+    SharedRegion rt;
+    ASSERT_TRUE(create_rt_region(&rt, 8, 4));
+    ShmBridgeReader reader = make_reader();
+    ASSERT_TRUE(reader.read().connected);
+
+    int queued = 0;
+    CommandReceipt last;
+    for (int i = 0; i < 64; ++i) {
+        last = reader.send(CommandType::kNop, 0);
+        if (last.outcome != CommandOutcome::kQueued) {
+            break;
+        }
+        ++queued;
+    }
+    EXPECT_GT(queued, 0);
+    EXPECT_LT(queued, 64) << "the ring has a size";
+    EXPECT_EQ(last.outcome, CommandOutcome::kQueueFull);
+
+    CommandReceiver receiver(&rt.commands());
+    Command got{};
+    ASSERT_EQ(receiver.poll(&got), PollResult::kCommand);
+    EXPECT_EQ(reader.send(CommandType::kNop, 0).outcome, CommandOutcome::kQueued);
+}
+
+// A restarted RT side is a new region and a new ring. The commands that follow go to it, and their
+// ids keep going up: the id of a command is what the audit and the RT side's log say it was.
+TEST_F(ShmBridgeReaderTest, AfterTheRtSideRestartsCommandsGoToItsNewRingWithIdsThatContinue) {
+    ShmBridgeReader reader = make_reader(500, 2000);
+    {
+        SharedRegion old_rt;
+        ASSERT_TRUE(create_rt_region(&old_rt));
+        old_rt.status().publish(status_of(100, now_));
+        ASSERT_TRUE(reader.read().has_status);
+        ASSERT_EQ(reader.send(CommandType::kNop, 0).id, 1U);
+        ASSERT_EQ(reader.send(CommandType::kNop, 0).id, 2U);
+    }
+
+    SharedRegion new_rt;
+    ASSERT_TRUE(create_rt_region(&new_rt));
+    now_ += 3 * kSecond;
+    new_rt.status().publish(status_of(1, now_));
+    ASSERT_TRUE(reader.read().has_status);  // moves to the new region
+
+    const CommandReceipt receipt = reader.send(CommandType::kSetMode, 3);
+    ASSERT_EQ(receipt.outcome, CommandOutcome::kQueued);
+    EXPECT_EQ(receipt.id, 3U);
+    CommandReceiver receiver(&new_rt.commands());
+    Command got{};
+    ASSERT_EQ(receiver.poll(&got), PollResult::kCommand);
+    EXPECT_EQ(got.id, 3U);
+    EXPECT_EQ(got.argument, 3);
+}
+
+// Several worker threads may send at once: the ring has one producer, so the reader serialises
+// them, and every id is used once and every command arrives.
+TEST_F(ShmBridgeReaderTest, CommandsFromManyThreadsAreEachQueuedOnceWithADistinctId) {
+    SharedRegion rt;
+    ASSERT_TRUE(create_rt_region(&rt, 8, 1024));
+    ShmBridgeReader::Options o;
+    o.region_name = name_;
+    ShmBridgeReader reader(o);
+    ASSERT_TRUE(reader.read().connected);
+
+    constexpr int kThreads = 4;
+    constexpr int kEach    = 200;
+    std::atomic<int> queued{0};
+    std::vector<std::thread> senders;
+    senders.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t) {
+        senders.emplace_back([&] {
+            for (int i = 0; i < kEach; ++i) {
+                if (reader.send(CommandType::kNop, 0).outcome == CommandOutcome::kQueued) {
+                    ++queued;
+                }
+            }
+        });
+    }
+    for (auto& t : senders) {
+        t.join();
+    }
+    EXPECT_EQ(queued.load(), kThreads * kEach);
+
+    CommandReceiver receiver(&rt.commands());
+    Command got{};
+    std::vector<bool> seen(kThreads * kEach + 1, false);
+    std::uint32_t previous = 0;
+    int taken              = 0;
+    while (receiver.poll(&got) == PollResult::kCommand) {
+        ASSERT_LE(got.id, static_cast<std::uint32_t>(kThreads * kEach));
+        EXPECT_FALSE(seen[got.id]) << "id " << got.id << " twice";
+        seen[got.id] = true;
+        EXPECT_GT(got.id, previous) << "ids reach the ring in the order they were given";
+        previous = got.id;
+        ++taken;
+    }
+    EXPECT_EQ(taken, kThreads * kEach);
 }
