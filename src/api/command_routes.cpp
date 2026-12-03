@@ -130,12 +130,12 @@ bool register_command_routes(http::Router* router, IBridgeReader* reader,
             record.remote_address = request.remote_address;
             record.type           = type_name(type);
             record.argument       = argument;
-            const auto answer     = [&](const char* result, http::Response response) {
+            const auto answer     = [&](const char* result, http::Response&& response) {
                 record.result = result;
                 if (audit != nullptr) {
                     audit->record_command(record);
                 }
-                return response;
+                return std::move(response);
             };
 
             // What the contract accepts, with the reason if it does not (the id is not known yet).
