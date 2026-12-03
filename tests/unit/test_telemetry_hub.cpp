@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -377,4 +378,223 @@ TEST_F(HubTest, ConnectionsComingAndGoingWhileFramesArePublishedIsSafe) {
     EXPECT_EQ(hub->counters().connections, 0U);
     EXPECT_EQ(hub->counters().opened, hub->counters().closed);
     EXPECT_FALSE(hub->has_listeners());
+}
+
+// ---- the sessions of the connections (docs/adr/0008)
+
+namespace {
+
+// Sessions that the test ends: what the daemon asks of the session store, without one.
+struct FakeSessions {
+    std::set<std::uint64_t> alive;
+    std::vector<std::uint64_t> touched;
+    int asked = 0;
+
+    HubOptions options() {
+        HubOptions o;
+        o.session_alive = [this](std::uint64_t id) {
+            ++asked;
+            return alive.count(id) != 0;
+        };
+        o.session_touch = [this](std::uint64_t id) {
+            touched.push_back(id);
+            return alive.count(id) != 0;
+        };
+        return o;
+    }
+};
+
+}  // namespace
+
+class HubSessions : public HubTest {
+protected:
+    // Admits as `session`, whatever it asks.
+    void make_hub_with(const HubOptions& options) {
+        make_hub(options, [this](const Request&) { return WsAdmission::accepted(next_session); });
+    }
+
+    FakeSessions sessions;
+    std::uint64_t next_session = 7;
+};
+
+TEST_F(HubSessions, AConnectionKnowsTheSessionItWasAdmittedUnder) {
+    make_hub_with(sessions.options());
+    sessions.alive = {7, 8};
+    const auto a   = connect();
+    next_session   = 8;
+    const auto b   = connect();
+    ASSERT_EQ(hub->connections().size(), 2U);
+    hub->on_tick();
+    EXPECT_EQ(sessions.asked, 2) << "each one's own session";
+    EXPECT_TRUE(a->open());
+    EXPECT_TRUE(b->open());
+}
+
+TEST_F(HubSessions, AConnectionWhoseSessionHasEndedIsClosedWith1008OnTheNextLook) {
+    make_hub_with(sessions.options());
+    sessions.alive  = {7};
+    const auto mine = connect();
+    next_session    = 8;
+    sessions.alive.insert(8);
+    const auto other = connect();
+
+    now += 1500ms;
+    sessions.alive.erase(7);  // logged out, or idled out
+    hub->on_tick();
+
+    std::uint16_t code = 0;
+    std::string reason;
+    ASSERT_TRUE(mine->closed_by_server(&code, &reason));
+    EXPECT_EQ(code, ws_close::kPolicyViolation);
+    EXPECT_EQ(reason, "session ended");
+    EXPECT_FALSE(other->closed_by_server(&code, &reason)) << "the other session lives";
+    EXPECT_EQ(hub->counters().session_ended, 1U);
+    EXPECT_EQ(hub->counters().connections, 1U);
+}
+
+TEST_F(HubSessions, TheSessionsAreLookedAtOncePerIntervalAndNotOnEveryTick) {
+    make_hub_with(sessions.options());
+    sessions.alive    = {7};
+    const auto client = connect();
+    hub->on_tick();
+    EXPECT_EQ(sessions.asked, 1);
+    sessions.alive.clear();
+    for (int i = 0; i < 9; ++i) {
+        now += 100ms;
+        hub->on_tick();
+    }
+    EXPECT_EQ(sessions.asked, 1) << "900 ms since the last look";
+    EXPECT_TRUE(client->open());
+    now += 100ms;
+    hub->on_tick();
+    EXPECT_EQ(sessions.asked, 2);
+    EXPECT_FALSE(client->open());
+}
+
+TEST_F(HubSessions, AConnectionWithNoSessionIsNotKeptWhenSessionsAreChecked) {
+    make_hub_with(sessions.options());
+    next_session      = 0;  // admitted by something that did not know of a session
+    const auto client = connect();
+    hub->on_tick();
+    std::uint16_t code = 0;
+    std::string reason;
+    ASSERT_TRUE(client->closed_by_server(&code, &reason));
+    EXPECT_EQ(code, ws_close::kPolicyViolation);
+    EXPECT_EQ(sessions.asked, 0) << "0 is not asked about: it is no session";
+}
+
+TEST_F(HubSessions, WithoutALoginNoConnectionIsEverClosedForItsSession) {
+    make_hub(HubOptions());  // no callbacks
+    const auto client = connect();
+    for (int i = 0; i < 5; ++i) {
+        now += 2s;
+        hub->on_tick();
+    }
+    EXPECT_TRUE(client->open());
+    EXPECT_EQ(hub->counters().session_ended, 0U);
+}
+
+TEST_F(HubSessions, AClosedConnectionIsNotGivenFramesAndIsClosedOnce) {
+    make_hub_with(sessions.options());
+    sessions.alive    = {7};
+    const auto client = connect();
+    sessions.alive.clear();
+    hub->on_tick();
+    now += 1s;
+    hub->on_tick();
+    hub->on_tick();
+    EXPECT_EQ(hub->counters().session_ended, 1U);
+    std::string got;
+    hub->publish(frame(1));
+    EXPECT_FALSE(client->take(&got)) << "nothing is given to a connection that is ending";
+}
+
+TEST_F(HubSessions, APingIsUseOfTheSessionAndIsAnsweredAsLongAsItLives) {
+    make_hub_with(sessions.options());
+    sessions.alive    = {7};
+    const auto client = connect();
+    ASSERT_TRUE(client->send_text(R"({"v":1,"type":"ping","id":1})"));
+    std::string got;
+    ASSERT_TRUE(client->take(&got));
+    EXPECT_EQ(got, R"({"v":1,"type":"pong","id":1})");
+    EXPECT_EQ(sessions.touched, (std::vector<std::uint64_t>{7}));
+}
+
+TEST_F(HubSessions, APingOnASessionThatHasEndedEndsTheConnectionWithoutAnAnswer) {
+    make_hub_with(sessions.options());
+    sessions.alive    = {7};
+    const auto client = connect();
+    sessions.alive.clear();
+    ASSERT_TRUE(client->send_text(R"({"v":1,"type":"ping"})"));
+    std::string got;
+    EXPECT_FALSE(client->take(&got)) << "no pong for a session that is gone";
+    std::uint16_t code = 0;
+    std::string reason;
+    ASSERT_TRUE(client->closed_by_server(&code, &reason));
+    EXPECT_EQ(code, ws_close::kPolicyViolation);
+    EXPECT_EQ(reason, "session ended");
+    EXPECT_EQ(hub->counters().session_ended, 1U);
+}
+
+TEST_F(HubSessions, MessagesThatAreNotPingsAreNotUse) {
+    make_hub_with(sessions.options());
+    sessions.alive    = {7};
+    const auto client = connect();
+    ASSERT_TRUE(client->send_text(R"({"v":1,"type":"subscribe"})"));
+    EXPECT_TRUE(sessions.touched.empty()) << "a client that says nothing the protocol knows would "
+                                             "otherwise keep a session alive for ever";
+}
+
+namespace {
+
+// A connection that takes its time to end, as a real one does: close() only asks.
+class SlowToEnd final : public webhmi::http::IWsConnection {
+public:
+    explicit SlowToEnd(std::uint64_t session) : session_(session) {}
+    std::uint64_t id() const override { return 1; }
+    std::string remote_address() const override { return "10.0.0.1"; }
+    std::uint64_t session() const override { return session_; }
+    bool open() const override { return closes == 0; }
+    webhmi::http::WsSend send(std::string_view) override {
+        ++sends;
+        return webhmi::http::WsSend::kQueued;
+    }
+    webhmi::http::WsSend send_latest(std::string_view) override {
+        ++sends;
+        return webhmi::http::WsSend::kQueued;
+    }
+    void close(std::uint16_t code, std::string_view reason) override {
+        ++closes;
+        last_code   = code;
+        last_reason = std::string(reason);
+    }
+    webhmi::http::WsConnectionStats stats() const override { return {}; }
+
+    int closes              = 0;
+    int sends               = 0;
+    std::uint16_t last_code = 0;
+    std::string last_reason;
+
+private:
+    const std::uint64_t session_;
+};
+
+}  // namespace
+
+TEST_F(HubSessions, ASessionThatEndedIsAskedToCloseOnceWhileTheConnectionTakesItsTimeToEnd) {
+    make_hub_with(sessions.options());
+    const auto connection = std::make_shared<SlowToEnd>(7);
+    hub->on_open(connection);  // alive: {} so the session is gone
+    for (int i = 0; i < 4; ++i) {
+        now += 1s;
+        hub->on_tick();
+    }
+    EXPECT_EQ(connection->closes, 1);
+    EXPECT_EQ(connection->last_code, ws_close::kPolicyViolation);
+    EXPECT_EQ(connection->last_reason, "session ended");
+    EXPECT_EQ(hub->counters().session_ended, 1U);
+    hub->publish(frame(1));
+    EXPECT_EQ(connection->sends, 0) << "a connection that is ending gets nothing more";
+    hub->on_close(*connection, ws_close::kPolicyViolation, "session ended");
+    EXPECT_EQ(hub->counters().connections, 0U);
 }

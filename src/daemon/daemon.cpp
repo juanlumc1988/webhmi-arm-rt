@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
@@ -90,22 +91,39 @@ http::ServerConfig server_config(const config::Config& config, bool telemetry) {
 // other request (limits, authentication): a request that gets to its end is let through, and the
 // answer of the step that stopped it is the refusal.
 std::shared_ptr<telemetry::Hub> make_hub(const config::Config& config,
-                                         const http::MiddlewareChain& chain) {
+                                         const http::MiddlewareChain& chain,
+                                         security::SessionStore* sessions) {
     telemetry::HubOptions options;
+    if (sessions != nullptr) {
+        // A connection ends with the session it was admitted under (docs/adr/0008); a ping of the
+        // client is use of the session, so that a page that only watches does not idle out.
+        options.session_alive = [sessions](std::uint64_t id) { return sessions->alive(id); };
+        options.session_touch = [sessions](std::uint64_t id) { return sessions->touch(id); };
+    }
     options.slow_client    = config.telemetry.slow_client == config::SlowClientPolicy::kDisconnect
                                  ? telemetry::SlowClientPolicy::kDisconnect
                                  : telemetry::SlowClientPolicy::kDrop;
     options.slow_client_ms = config.telemetry.slow_client_ms;
-    constexpr int kLetThrough = 101;
-    const http::Handler admit = chain.wrap([](const http::Request& /*request*/) {
+    // What the end of the chain says is only for this function: the session the authentication
+    // step found travels in a header of a response that is never sent.
+    constexpr int kLetThrough         = 101;
+    constexpr const char* kSessionKey = "X-Admitted-Session";
+    const http::Handler admit         = chain.wrap([kSessionKey](const http::Request& request) {
         http::Response response;
         response.status = kLetThrough;
+        response.set_header(kSessionKey, std::to_string(request.identity.session));
         return response;
     });
     return std::make_shared<telemetry::Hub>(options, [admit](const http::Request& request) {
         http::Response answer = admit(request);
-        return answer.status == kLetThrough ? http::WsAdmission::accepted()
-                                            : http::WsAdmission::refused(std::move(answer));
+        if (answer.status != kLetThrough) {
+            return http::WsAdmission::refused(std::move(answer));
+        }
+        const auto session = answer.header(kSessionKey);
+        return http::WsAdmission::accepted(session
+                                               ? static_cast<std::uint64_t>(std::strtoull(
+                                                     std::string(*session).c_str(), nullptr, 10))
+                                               : 0);
     });
 }
 
@@ -262,7 +280,7 @@ bool Daemon::start(const config::Config& config, std::string* error) {
     chain.use(http::authenticate(authenticator_.get()));
     handler_ =
         chain.wrap([this](const http::Request& request) { return router_.dispatch(request); });
-    hub_ = telemetry ? make_hub(config, chain) : nullptr;
+    hub_ = telemetry ? make_hub(config, chain, sessions_.get()) : nullptr;
     // A null handler takes the endpoint away, as a daemon started again without telemetry needs.
     if (!server_.set_websocket(kTelemetryPath, hub_, &reason)) {
         hub_.reset();

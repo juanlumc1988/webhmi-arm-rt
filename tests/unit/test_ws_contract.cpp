@@ -19,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -506,6 +507,28 @@ TYPED_TEST(WsContract, AnUpgradeTheHandlerRefusesIsAnOrdinaryResponse) {
     EXPECT_EQ(this->handler->count("open"), 0U);
     EXPECT_EQ(this->rig.stats().refused_by_app, 1U);
     EXPECT_EQ(this->rig.stats().accepted, 0U);
+}
+
+TYPED_TEST(WsContract, ADecisionOfTheHandlerAboutWhoseConnectionItIsReachesTheConnection) {
+    ASSERT_TRUE(this->start());
+    // The session is whatever the request says it is: the connections made one after the other,
+    // and the ones made together, each get the one of its own upgrade.
+    this->handler->admit_fn = [](const Request& request) {
+        const auto who = request.header("X-Session");
+        return WsAdmission::accepted(who ? std::stoull(std::string(*who)) : 0);
+    };
+    const auto a = this->rig.connect("/ws", {{"X-Session", "41"}});
+    const auto b = this->rig.connect("/ws", {{"X-Session", "42"}});
+    const auto c = this->rig.connect("/ws");
+    ASSERT_EQ(a->status(), 101);
+    ASSERT_EQ(b->status(), 101);
+    ASSERT_EQ(c->status(), 101);
+    ASSERT_TRUE(this->opened(3));
+    std::multiset<std::uint64_t> sessions;
+    for (std::size_t i = 0; i < 3; ++i) {
+        sessions.insert(this->handler->connection(i)->session());
+    }
+    EXPECT_EQ(sessions, (std::multiset<std::uint64_t>{0, 41, 42}));
 }
 
 TYPED_TEST(WsContract, TheHandlerSeesTheUpgradeRequestAsTheApplicationSeesAnyRequest) {

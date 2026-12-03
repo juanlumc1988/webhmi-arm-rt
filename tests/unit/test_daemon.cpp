@@ -38,6 +38,7 @@
 #include "webhmi/platform/fake_os_resources.h"
 #include "webhmi/platform/os_resources.h"
 #include "webhmi/security/password.h"
+#include "ws_client.h"
 
 using nlohmann::json;
 using namespace webhmi::daemon;  // NOLINT(google-build-using-namespace)
@@ -503,6 +504,51 @@ TEST(Daemon, ARequestMadeForAnotherSiteIsRefusedBeforeAnyLoginIsLookedAt) {
                              "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
                              "Sec-WebSocket-Version: 13\r\nOrigin: http://evil.example\r\n");
     EXPECT_EQ(upgrade.status, 403) << upgrade.raw;
+}
+
+TEST(Daemon, ATelemetryConnectionBelongsToItsSessionAndEndsWithIt) {
+    const TempTree tree;
+    config::Config options        = local_config();
+    options.auth.mode             = "password";
+    options.auth.credentials_file = write_fake_credentials(tree);
+    Daemon daemon(quick_passwords());
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    const std::uint16_t port = daemon.port();
+
+    const auto in = http_exchange(port, "POST", "/api/v1/auth/login", kJson,
+                                  login_body("ana", "ana-password-1"));
+    ASSERT_EQ(in.status, 200) << in.raw;
+    const std::string cookie = cookie_header(in);
+    ASSERT_FALSE(cookie.empty());
+
+    // Not without a session, and not with one that was never made.
+    int status = 0;
+    webhmi::testing_support::WsRawClient anonymous;
+    EXPECT_FALSE(anonymous.open(port, "/api/v1/telemetry", &status));
+    EXPECT_EQ(status, 401);
+    webhmi::testing_support::WsRawClient forged;
+    EXPECT_FALSE(forged.open(port, "/api/v1/telemetry", &status, nullptr,
+                             "Cookie: webhmi_session=" + std::string(43, 'A') + "\r\n"));
+    EXPECT_EQ(status, 401);
+
+    webhmi::testing_support::WsRawClient client;
+    ASSERT_TRUE(client.open(port, "/api/v1/telemetry", &status, nullptr, cookie)) << status;
+    ASSERT_TRUE(client.send_text(R"({"v":1,"type":"ping","id":"a"})"));
+    std::string got;
+    ASSERT_TRUE(client.read_text(&got, 3000));
+    EXPECT_NE(got.find("pong"), std::string::npos) << got;
+
+    // Logging out ends the connection, with the reason the page shows.
+    ASSERT_EQ(http_exchange(port, "POST", "/api/v1/auth/logout", cookie).status, 200);
+    ASSERT_TRUE(client.wait_for_close(5000)) << "the sweep is once a second";
+    EXPECT_EQ(client.close_code(), 1008);
+    EXPECT_EQ(client.close_reason(), "session ended");
+
+    // And the cookie of that session opens nothing any more.
+    webhmi::testing_support::WsRawClient again;
+    EXPECT_FALSE(again.open(port, "/api/v1/telemetry", &status, nullptr, cookie));
+    EXPECT_EQ(status, 401);
 }
 
 TEST(Daemon, TheNamesAndOriginsOfTheConfigurationAreTheOnesServed) {

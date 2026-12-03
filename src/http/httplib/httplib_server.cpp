@@ -148,11 +148,13 @@ constexpr std::uint16_t kCodeAbnormal = ws_close::kAbnormal;
 // the outbox, and ask it to close, and it does the writing in its own turns.
 class HttplibWsConnection final : public IWsConnection {
 public:
-    HttplibWsConnection(std::uint64_t id, std::string remote, const WsOutbox::Limits& limits)
-        : id_(id), remote_(std::move(remote)), outbox_(limits) {}
+    HttplibWsConnection(std::uint64_t id, std::string remote, std::uint64_t session,
+                        const WsOutbox::Limits& limits)
+        : id_(id), remote_(std::move(remote)), session_(session), outbox_(limits) {}
 
     std::uint64_t id() const override { return id_; }
     std::string remote_address() const override { return remote_; }
+    std::uint64_t session() const override { return session_; }
     bool open() const override { return !ended_.load() && !close_requested_.load(); }
     WsSend send(std::string_view text) override { return outbox_.push(text); }
     WsSend send_latest(std::string_view text) override { return outbox_.push_latest(text); }
@@ -191,6 +193,7 @@ private:
 
     const std::uint64_t id_;
     const std::string remote_;
+    const std::uint64_t session_;
     WsOutbox outbox_;
     std::atomic<bool> close_requested_{false};
     std::atomic<bool> ended_{false};
@@ -225,18 +228,41 @@ httplib::ws::CloseStatus as_status(std::uint16_t code) {
     return static_cast<httplib::ws::CloseStatus>(code);
 }
 
+// What admit_upgrade() decided, for serve_websocket(): the library calls the one and then the other
+// for an upgrade, on the same thread and with nothing to carry a value from the first to the
+// second. Taking it empties it, so that nothing stale is ever found; one that is not there closes
+// the connection.
+struct AdmittedUpgrade {
+    bool valid            = false;
+    std::uint64_t session = 0;
+};
+thread_local AdmittedUpgrade t_admitted;
+
+AdmittedUpgrade take_admitted_upgrade() {
+    const AdmittedUpgrade taken = t_admitted;
+    t_admitted                  = AdmittedUpgrade();
+    return taken;
+}
+
 // Serves one connection on the thread that took its upgrade, until it ends, and returns. The thread
 // reads with a short timeout and, each time round, writes what the others have queued: nobody else
 // touches the socket, so one that does not read can only hold up this thread.
 void serve_websocket(WsRuntime& rt, const httplib::Request& request, httplib::ws::WebSocket& ws) {
+    const AdmittedUpgrade admitted = take_admitted_upgrade();
+    if (!admitted.valid) {
+        // Not through the admission of this server: the library did something this code does not
+        // know of, and a connection is never served without knowing whose it is.
+        ws.close(as_status(ws_close::kInternalError), "not admitted");
+        return;
+    }
     if (!rt.gate.enter()) {
         // The upgrade was let through because there was room, and another took it meanwhile.
         rt.gate.note_refused_by_cap();
         ws.close(as_status(ws_close::kTryAgainLater), "too many connections");
         return;
     }
-    const auto connection =
-        std::make_shared<HttplibWsConnection>(rt.gate.next_id(), request.remote_addr, rt.limits);
+    const auto connection = std::make_shared<HttplibWsConnection>(
+        rt.gate.next_id(), request.remote_addr, admitted.session, rt.limits);
     ws.set_read_timeout(rt.drain);
 
     // A handler that throws ends its connection and nothing else.
@@ -310,6 +336,7 @@ httplib::Server::HandlerResponse admit_upgrade(WsRuntime& rt, const httplib::Req
         fill(answer, &res);
         return httplib::Server::HandlerResponse::Handled;
     }
+    t_admitted                  = AdmittedUpgrade();
     const WsAdmission admission = rt.handler->admit(request);
     if (!admission.accept) {
         rt.gate.note_refused_by_app();
@@ -323,6 +350,8 @@ httplib::Server::HandlerResponse admit_upgrade(WsRuntime& rt, const httplib::Req
         fill(full, &res);
         return httplib::Server::HandlerResponse::Handled;
     }
+    t_admitted.valid   = true;
+    t_admitted.session = admission.session;
     return httplib::Server::HandlerResponse::Unhandled;
 }
 

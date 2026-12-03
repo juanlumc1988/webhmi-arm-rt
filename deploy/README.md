@@ -37,9 +37,108 @@ by the group `webhmi` (`CreateOptions::mode = 0660`, `group_id` the id of that g
 the default 0600 of two processes of one user. The web side starts without it and shows
 `rt.state: "disconnected"` until it appears.
 
-**The address.** Every profile listens on `127.0.0.1`. There is no authentication until M6, so
-reaching the HMI from the network is a decision (`server.listen` in `/etc/webhmi/webhmi.json`, or a
-reverse proxy that does the authentication), not a default.
+**The address.** Every profile listens on `127.0.0.1`, and the daemon does not start with
+`auth.mode: "none"` on any other address. Reaching the HMI from the network goes through a proxy that
+terminates TLS (below), or is a decision that asks for a login and the names the server answers
+to (`auth.mode: "password"`, `server.allowed_hosts`), and the daemon then warns that the password
+travels in clear.
+
+## Who may ask, and the proxy in front
+
+The daemon has no TLS of its own ([ADR-0006](../docs/adr/0006-scope-without-target-hardware.md)) and asks
+for a login ([ADR-0008](../docs/adr/0008-authentication-sessions-and-commands.md)). In front, on the same
+machine, a proxy terminates TLS; the daemon stays on the loopback.
+
+1. **Make the users**, owned by the user the daemon runs as, not readable by anyone else (the daemon
+   refuses a file that is not):
+
+   ```console
+   # webhmi-passwd --user ana --role operator --calibrate 800 >> /etc/webhmi/users
+   # chown webhmi:webhmi /etc/webhmi/users && chmod 600 /etc/webhmi/users
+   ```
+
+   `--calibrate MS` picks the iterations of the hash for about that time on this board. A check of a
+   password is that long of work for one core, and only one is made at a time.
+
+2. **Tell the daemon** (`/etc/webhmi/webhmi.json`): who may ask, the name the clients type, and that
+   the connections come from a proxy on this machine, so that the client's address is the proxy's
+   `X-Forwarded-For`:
+
+   ```json
+   {
+     "server": { "allowed_hosts": ["hmi.example"], "trust_forwarded_for": true },
+     "auth": { "mode": "password", "credentials_file": "/etc/webhmi/users" }
+   }
+   ```
+
+   `auth.cookie_secure` stays on: the browser talks TLS to the proxy, and the session cookie is
+   `Secure`, `HttpOnly` and `SameSite=Strict`.
+
+3. **Configure the proxy.** What the daemon needs from it, whichever it is:
+
+   * terminate TLS, and add `Strict-Transport-Security` (the daemon does not: it does not know of the
+     TLS);
+   * **keep `Host`** as the client sent it. The daemon refuses a `Host` that is not in
+     `allowed_hosts` (403): that is what stops a page of another site from reaching the device by
+     pointing its own name at it, and a proxy that rewrites `Host` to `127.0.0.1:8080` would defeat
+     it (and be refused if the list does not have it);
+   * pass the client's address in `X-Forwarded-For`. The daemon reads the **last** entry, the one the
+     proxy appended, and only from a connection from the loopback; what the client wrote first is
+     never believed;
+   * pass `Origin` as it came (the daemon compares it with `Host`, the scheme aside), and keep the
+     `Cookie` header;
+   * upgrade `/api/v1/telemetry` to a WebSocket, with a read timeout **longer than the session's idle
+     time** (`auth.session_idle_s`, 900 by default), because a stream that is paused (the real-time side
+     stopped) is silent and the proxy would otherwise end it after its default minute.
+
+   nginx:
+
+   ```nginx
+   server {
+       listen 443 ssl http2;
+       server_name hmi.example;
+       ssl_certificate     /etc/ssl/hmi.example.pem;
+       ssl_certificate_key /etc/ssl/hmi.example.key;
+       add_header Strict-Transport-Security "max-age=31536000" always;
+
+       location / {
+           proxy_pass         http://127.0.0.1:8080;
+           proxy_http_version 1.1;
+           proxy_set_header   Host $host;
+           proxy_set_header   X-Forwarded-For $remote_addr;   # replaces what the client sent
+       }
+       location /api/v1/telemetry {
+           proxy_pass         http://127.0.0.1:8080;
+           proxy_http_version 1.1;
+           proxy_set_header   Host $host;
+           proxy_set_header   X-Forwarded-For $remote_addr;
+           proxy_set_header   Upgrade $http_upgrade;
+           proxy_set_header   Connection "upgrade";
+           proxy_read_timeout 3600s;                          # more than auth.session_idle_s
+       }
+   }
+   ```
+
+   Caddy (which keeps `Host`, adds the client to `X-Forwarded-For`, upgrades WebSockets and has no
+   read timeout of its own):
+
+   ```caddyfile
+   hmi.example {
+       header Strict-Transport-Security "max-age=31536000"
+       reverse_proxy 127.0.0.1:8080
+   }
+   ```
+
+4. **What the daemon owes the proxy is tested** (`tests/unit/test_daemon.cpp`, `test_http_guard.cpp`):
+   `Host` is checked by name and not by port, the last `X-Forwarded-For` entry is the client's and only
+   when the peer is the loopback and the setting is on, `Origin` of the page's own host is let through
+   and any other is not, an upgrade has the same checks as a request, and a connection ends with its
+   session.
+
+What is not covered, and is the proxy's: TLS itself, HSTS, limits of the rate of requests, and the
+protection of the proxy's own port. The daemon throttles the logins by client address (five failures,
+then a wait that doubles to a minute); behind a proxy that does not pass the client's address every
+client is one, which is conservative.
 
 ## What each unit says, and why twice
 

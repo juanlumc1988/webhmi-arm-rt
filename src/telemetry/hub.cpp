@@ -57,6 +57,12 @@ void Hub::on_text(http::IWsConnection& connection, std::string_view text) {
     }
     switch (message.kind) {
     case ClientMessageKind::kPing:
+        if (options_.session_touch && !options_.session_touch(connection.session())) {
+            if (mark_session_ended(connection.id())) {
+                connection.close(http::ws_close::kPolicyViolation, "session ended");
+            }
+            break;
+        }
         connection.send(make_pong(message.detail));
         break;
     case ClientMessageKind::kUnknownType:
@@ -136,6 +142,46 @@ bool Hub::note_frame(Entry* entry, http::WsSend result, std::chrono::steady_cloc
         break;  // it ended: its on_close is on the way
     }
     return disconnect;
+}
+
+bool Hub::mark_session_ended(std::uint64_t connection_id) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = entries_.find(connection_id);
+    if (it == entries_.end() || it->second.dropped) {
+        return false;
+    }
+    it->second.dropped = true;  // nothing more is given to it
+    ++counters_.session_ended;
+    return true;
+}
+
+void Hub::on_tick() {
+    if (!options_.session_alive) {
+        return;
+    }
+    const auto now = clock_();
+    std::vector<std::shared_ptr<http::IWsConnection>> to_ask;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (swept_ && now - swept_at_ < std::chrono::milliseconds(options_.session_check_ms)) {
+            return;
+        }
+        swept_    = true;
+        swept_at_ = now;
+        for (const auto& entry : entries_) {
+            if (!entry.second.dropped) {
+                to_ask.push_back(entry.second.connection);
+            }
+        }
+    }
+    // Outside the lock: the sessions have their own, and closing may end the connection at once.
+    for (const std::shared_ptr<http::IWsConnection>& connection : to_ask) {
+        const std::uint64_t session = connection->session();
+        if ((session == 0 || !options_.session_alive(session)) &&
+            mark_session_ended(connection->id())) {
+            connection->close(http::ws_close::kPolicyViolation, "session ended");
+        }
+    }
 }
 
 HubCounters Hub::counters() const {

@@ -34,15 +34,16 @@ constexpr std::uint16_t kStandInPort = 65000;
 class FakeWsConnection final : public IWsConnection,
                                public std::enable_shared_from_this<FakeWsConnection> {
 public:
-    FakeWsConnection(std::uint64_t id, std::string remote, const WsOutbox::Limits& limits,
-                     std::size_t max_message_bytes, const std::shared_ptr<IWsHandler>& handler,
-                     std::shared_ptr<WsGate> gate)
-        : id_(id), remote_(std::move(remote)), outbox_(limits),
+    FakeWsConnection(std::uint64_t id, std::string remote, std::uint64_t session,
+                     const WsOutbox::Limits& limits, std::size_t max_message_bytes,
+                     const std::shared_ptr<IWsHandler>& handler, std::shared_ptr<WsGate> gate)
+        : id_(id), remote_(std::move(remote)), session_(session), outbox_(limits),
           max_message_bytes_(max_message_bytes), handler_(handler), gate_(std::move(gate)) {}
 
     // ---- IWsConnection
     std::uint64_t id() const override { return id_; }
     std::string remote_address() const override { return remote_; }
+    std::uint64_t session() const override { return session_; }
     bool open() const override {
         const std::lock_guard<std::mutex> lock(state_mutex_);
         return !closing_;
@@ -174,6 +175,7 @@ private:
 
     const std::uint64_t id_;
     const std::string remote_;
+    const std::uint64_t session_;
     WsOutbox outbox_;
     const std::size_t max_message_bytes_;
     // Not owned: the server owns its handler, and a handler that keeps its connections (the
@@ -327,9 +329,9 @@ FakeHttpServer::WsConnect FakeHttpServer::connect_websocket(const Request& reque
     WsOutbox::Limits limits;
     limits.max_message_bytes = config_.ws_max_send_bytes;
     limits.max_queue_bytes   = config_.ws_max_queue_bytes;
-    const auto connection =
-        std::make_shared<FakeWsConnection>(ws_gate_->next_id(), request.remote_address, limits,
-                                           config_.ws_max_message_bytes, ws_handler_, ws_gate_);
+    const auto connection    = std::make_shared<FakeWsConnection>(
+        ws_gate_->next_id(), request.remote_address, admission.session, limits,
+        config_.ws_max_message_bytes, ws_handler_, ws_gate_);
     {
         const std::lock_guard<std::mutex> lock(ws_mutex_);
         ws_open_.erase(
