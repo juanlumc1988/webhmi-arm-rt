@@ -209,12 +209,30 @@ serialisation is also the global limit on how many passwords can be tried.
   `Retry-After: 1`, and 503 `rt_unavailable` when the RT side is not there or its data is stale: **a
   command is not queued for a process that is not running**, since it would be carried out whenever it comes
   back. What came of it is read from `/status` (`commands_applied`, `commands_rejected`) and from the audit.
+  As built, the body is read strictly: a JSON object with `type` (a string) and, optionally, `argument`
+  (a whole number: `1.0`, `"1"` and `true` are refused and nothing is guessed from them), and no other key.
+  What the RT side accepts is decided by `bridge::validate_command`, the function it uses itself, and its
+  reason goes into the 400. Every 503 carries `Retry-After: 1`, as the document says, whatever its reason.
+  Nothing the endpoint answers is cached (`Cache-Control: no-store`).
 * **`IBridgeCommander`** next to the reader, and the shared-memory reader implements it: one mutex around
   the sender, the same that guards the remapping, so that the sender is used by one thread at a time and
-  never holds a pointer into a mapping that was replaced. The RT side never takes that mutex.
-* The page has a control for `operator`s (the four modes, with a confirmation), a login form, and
-  handles the end of the session (a 401 sends it to the form; the WebSocket's close code 1008
-  does the same).
+  never holds a pointer into a mapping that was replaced. The RT side never takes that mutex. The sender
+  is single-producer, as the channel requires; if the RT process comes back as a new one (the mapping is
+  made again) the sender is made again too and the ids go on from where they were, skipping 0.
+* **Fresh data, not only a mapping**: `rt_is_current` is true when the reader is connected, has a status,
+  and the status is no older than `bridge.stale_after_ms`; the same rule that `/status` uses to say `ok`.
+* **Audit**: a command that reaches the checks is written as a `command` line (user, address, id, type,
+  argument, and the result: `queued`, `queue_full`, `rt_unavailable` or `invalid`), whatever `audit.requests`
+  says. `queued` is all the daemon can know: whether the RT side carried it out is in the counters of
+  `/status`. A body that does not parse is only the `request` line, with its 400. A request that the
+  role refuses (a `viewer` that sends a command, 403) is audited with the user that was refused, which
+  is the one case in which a refusal knows who asked.
+* The page has a control for `operator`s (the four modes and the counters, each with a confirmation to
+  which the keyboard goes, not sent twice, and with what became of it said in words), a login form, and
+  handles the end of the session (a 401 sends it to the form; the WebSocket's close code 1008 does the
+  same, and so does what the page learns when it asks who it is, once a minute and when it is shown
+  again). A `viewer` is shown the state and no controls. The controls are off while the RT side is not
+  running, which is the daemon's rule shown, and not a second one.
 * The WebSocket: an upgrade without a session is 401, with a wrong `Origin` or `Host` it is 403 (the chain
   does it); the connection is bound to the session, **the hub looks every second at whether its sessions
   are still valid** and closes the ones that are not with 1008 `session ended`, which also covers a logout.
