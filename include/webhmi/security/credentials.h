@@ -52,6 +52,8 @@ public:
     // The most iterations of any user: what a login of an unknown user pays, so that it costs
     // the same as one of a known user.
     std::uint32_t max_iterations() const;
+    // The user whose hash takes the most work to check; null if there are none.
+    const Credential* costliest() const;
 
 private:
     std::map<std::string, Credential, std::less<>> users_;

@@ -1,6 +1,13 @@
 {
   "auth": {
-    "mode": "none"
+    "allowed_origins": [],
+    "anonymous_role": "viewer",
+    "cookie_secure": true,
+    "credentials_file": "",
+    "max_sessions": 8,
+    "mode": "none",
+    "session_idle_s": 900,
+    "session_max_s": 28800
   },
   "bridge": {
     "region": "/webhmi",

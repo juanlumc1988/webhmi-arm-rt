@@ -44,7 +44,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "mode": { "type": "string", "minLength": 1, "maxLength": 32, "description": "The authentication mode. `none` is the only one there is yet." }
+        "mode": { "type": "string", "minLength": 1, "maxLength": 32, "description": "`none`: nobody is asked, and every request is anonymous with `anonymous_role` (needs a loopback listener). `password`: a login with the users of `credentials_file`, and a session." },
+        "credentials_file": { "type": "string", "maxLength": 4096, "description": "With `password`: the users, one `name:hash:role` per line (made by `webhmi-passwd`). Must belong to the user the daemon runs as, or root, and be closed to the group and others. Empty with `none`." },
+        "anonymous_role": { "type": "string", "enum": ["viewer", "operator"], "description": "With `none`: what an anonymous request may do. `viewer` reads; `operator` also sends commands, for a deployment where a proxy does the authentication." },
+        "session_idle_s": { "type": "integer", "minimum": 10, "maximum": 86400, "description": "A session ends after this many seconds without use. A message of the page on an open WebSocket is use." },
+        "session_max_s": { "type": "integer", "minimum": 60, "maximum": 604800, "description": "A session ends this many seconds after the login, used or not. At least `session_idle_s`." },
+        "max_sessions": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Sessions kept at once; when it is full the one used least recently ends." },
+        "cookie_secure": { "type": "boolean", "description": "The session cookie is sent over HTTPS only. True behind a proxy that terminates TLS; false for a daemon reached over plain HTTP." },
+        "allowed_origins": { "type": "array", "maxItems": 16, "items": { "type": "string", "maxLength": 270 }, "description": "Origins, as `https://host[:port]`, that may send a request that changes something or open a WebSocket, besides the one the request's Host names." }
       }
     },
     "telemetry": {

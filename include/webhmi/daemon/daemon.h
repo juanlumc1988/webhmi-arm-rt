@@ -49,6 +49,9 @@
 #include "webhmi/http/router.h"
 #include "webhmi/http/static_site.h"
 #include "webhmi/platform/os_resources.h"
+#include "webhmi/security/login.h"
+#include "webhmi/security/role.h"
+#include "webhmi/security/session.h"
 #include "webhmi/telemetry/hub.h"
 #include "webhmi/telemetry/pump.h"
 
@@ -65,8 +68,10 @@ public:
     // Makes the authenticator for a mode named in the configuration. The default is the
     // one in http/auth.h; a different one is for tests, which prove that what an
     // authenticator refuses is refused for the API and the front end alike.
-    using AuthFactory = std::function<std::unique_ptr<http::IAuthenticator>(const std::string& mode,
-                                                                            std::string* error)>;
+    // (The mode `password` is not made by it: that one needs the users and the sessions, and the
+    // daemon builds it.)
+    using AuthFactory = std::function<std::unique_ptr<http::IAuthenticator>(
+        const std::string& mode, security::Role anonymous, std::string* error)>;
 
     struct Dependencies {
         Log log;
@@ -118,6 +123,9 @@ private:
     // all the others, is destroyed first; stop() does it explicitly anyway.
     std::unique_ptr<api::ShmBridgeReader> reader_;
     std::unique_ptr<http::IAuthenticator> authenticator_;
+    std::unique_ptr<security::SessionStore> sessions_;  // password mode
+    std::unique_ptr<security::LoginThrottle> throttle_;
+    std::unique_ptr<security::LoginService> login_;
     http::StaticSite site_;
     http::Router router_;
     http::Handler handler_;

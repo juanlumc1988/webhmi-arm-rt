@@ -33,6 +33,7 @@ add_executable(webhmi_unit_tests
     unit/test_config_strict_json.cpp
     unit/test_deploy_units.cpp
     unit/test_http_fake_server.cpp
+    unit/test_http_cookie.cpp
     unit/test_http_router.cpp
     unit/test_http_types.cpp
     unit/test_latency_stats.cpp
@@ -42,6 +43,7 @@ add_executable(webhmi_unit_tests
     unit/test_rt_eval.cpp
     unit/test_rt_sim.cpp
     unit/test_security_credentials.cpp
+    unit/test_security_login.cpp
     unit/test_security_crypto.cpp
     unit/test_seqlock.cpp
     unit/test_shm_region.cpp
@@ -86,6 +88,7 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_api_contract.cpp
         unit/test_api_end_to_end.cpp
         unit/test_api_routes.cpp
+        unit/test_auth_password.cpp
         unit/test_daemon.cpp
         unit/test_daemon_telemetry.cpp
         unit/test_daemon_options.cpp

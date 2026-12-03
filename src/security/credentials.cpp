@@ -157,6 +157,16 @@ const Credential* Credentials::find(std::string_view name) const {
     return it == users_.end() ? nullptr : &it->second;
 }
 
+const Credential* Credentials::costliest() const {
+    const Credential* best = nullptr;
+    for (const auto& entry : users_) {
+        if (best == nullptr || entry.second.hash.iterations > best->hash.iterations) {
+            best = &entry.second;
+        }
+    }
+    return best;
+}
+
 std::uint32_t Credentials::max_iterations() const {
     std::uint32_t most = 0;
     for (const auto& entry : users_) {

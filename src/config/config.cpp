@@ -113,6 +113,42 @@ public:
         return true;
     }
 
+    bool read_bool(const std::string& key, bool* out) {
+        const json* v = member(key);
+        if (v == nullptr) {
+            return false;
+        }
+        if (!v->is_boolean()) {
+            problems_->push_back({join(path_, key), "must be true or false"});
+            return false;
+        }
+        *out = v->get<bool>();
+        return true;
+    }
+
+    // An array of strings; `out` is replaced.
+    bool read_strings(const std::string& key, std::vector<std::string>* out) {
+        const json* v = member(key);
+        if (v == nullptr) {
+            return false;
+        }
+        if (!v->is_array()) {
+            problems_->push_back({join(path_, key), "must be an array of strings"});
+            return false;
+        }
+        std::vector<std::string> items;
+        for (std::size_t i = 0; i < v->size(); ++i) {
+            if (!(*v)[i].is_string()) {
+                problems_->push_back(
+                    {join(path_, key) + "[" + std::to_string(i) + "]", "must be a string"});
+                return false;
+            }
+            items.push_back((*v)[i].get<std::string>());
+        }
+        *out = std::move(items);
+        return true;
+    }
+
     // Reports every member nobody asked for.
     void finish() {
         if (!usable_) {
@@ -247,6 +283,13 @@ Config read_config(const json& doc, const std::string& profile, std::vector<Diag
     if (const json* v = top.member("auth")) {
         ObjectReader r(*v, "auth", problems);
         r.read_string("mode", &c.auth.mode);
+        r.read_string("credentials_file", &c.auth.credentials_file);
+        r.read_string("anonymous_role", &c.auth.anonymous_role);
+        r.read_number("session_idle_s", &c.auth.session_idle_s);
+        r.read_number("session_max_s", &c.auth.session_max_s);
+        r.read_number("max_sessions", &c.auth.max_sessions);
+        r.read_bool("cookie_secure", &c.auth.cookie_secure);
+        r.read_strings("allowed_origins", &c.auth.allowed_origins);
         r.finish();
     }
     if (const json* v = top.member("telemetry")) {
@@ -302,6 +345,111 @@ bool is_mode_name(const std::string& s) {
     return !s.empty() && s.size() <= 32 && std::all_of(s.begin(), s.end(), [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
     });
+}
+
+// An origin as a browser sends it, which is how it is compared: lower case, the port only when it
+// is not the default of the scheme, and nothing after the host. One that is written another way
+// could never match, and a setting that never matches is a mistake to refuse, not to ignore.
+bool is_origin(const std::string& s) {
+    std::string rest;
+    int default_port = 0;
+    if (s.compare(0, 7, "http://") == 0) {
+        rest         = s.substr(7);
+        default_port = 80;
+    } else if (s.compare(0, 8, "https://") == 0) {
+        rest         = s.substr(8);
+        default_port = 443;
+    } else {
+        return false;
+    }
+    if (rest.empty() || rest.size() > 255) {
+        return false;
+    }
+    std::string host = rest;
+    std::string port;
+    const bool ipv6 = rest[0] == '[';
+    if (ipv6) {
+        const std::size_t close = rest.find(']');
+        if (close == std::string::npos) {
+            return false;
+        }
+        host = rest.substr(1, close - 1);
+        if (close + 1 < rest.size()) {
+            if (rest[close + 1] != ':') {
+                return false;
+            }
+            port = rest.substr(close + 2);
+            if (port.empty()) {
+                return false;
+            }
+        }
+        const auto hex = [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == ':' || c == '.';
+        };
+        if (host.find(':') == std::string::npos || !std::all_of(host.begin(), host.end(), hex)) {
+            return false;
+        }
+    } else {
+        const std::size_t colon = rest.find(':');
+        if (colon != std::string::npos) {
+            host = rest.substr(0, colon);
+            port = rest.substr(colon + 1);
+            if (port.empty()) {
+                return false;
+            }
+        }
+        const auto name = [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+        };
+        if (host.empty() || !std::all_of(host.begin(), host.end(), name) || host.front() == '.' ||
+            host.front() == '-' || host.back() == '.' || host.back() == '-' ||
+            host.find("..") != std::string::npos) {
+            return false;
+        }
+    }
+    if (!port.empty()) {
+        if (port.size() > 5 || port[0] == '0' ||
+            !std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+            return false;
+        }
+        const int number = std::stoi(port);
+        return number >= 1 && number <= 65535 && number != default_port;
+    }
+    return true;
+}
+
+void validate_auth(const AuthSettings& a, Checker* check) {
+    if (a.credentials_file.size() > 4096 || a.credentials_file.find('\0') != std::string::npos) {
+        check->fail("auth.credentials_file", "must be a path of at most 4096 characters");
+    }
+    if (a.mode == "password" && a.credentials_file.empty()) {
+        check->fail("auth.credentials_file", "is needed with auth.mode password");
+    }
+    if (a.mode != "password" && !a.credentials_file.empty()) {
+        check->fail("auth.credentials_file", "is only used with auth.mode password");
+    }
+    if (a.anonymous_role != "viewer" && a.anonymous_role != "operator") {
+        check->fail("auth.anonymous_role", "must be one of: viewer, operator");
+    } else if (a.mode == "password" && a.anonymous_role != "viewer") {
+        check->fail("auth.anonymous_role",
+                    "is for auth.mode none; with password nobody is anonymous");
+    }
+    check->range("auth.session_idle_s", a.session_idle_s, 10, 86400);
+    check->range("auth.session_max_s", a.session_max_s, 60, 604800);
+    check->range("auth.max_sessions", a.max_sessions, 1, 64);
+    if (a.session_idle_s > a.session_max_s) {
+        check->fail("auth.session_idle_s",
+                    "must not exceed auth.session_max_s (" + std::to_string(a.session_max_s) + ")");
+    }
+    if (a.allowed_origins.size() > 16) {
+        check->fail("auth.allowed_origins", "has more than 16 origins");
+    }
+    for (std::size_t i = 0; i < a.allowed_origins.size(); ++i) {
+        if (!is_origin(a.allowed_origins[i])) {
+            check->fail("auth.allowed_origins[" + std::to_string(i) + "]",
+                        "must be an origin: http:// or https:// and a host, without a path");
+        }
+    }
 }
 
 void sort_problems(std::vector<Diagnostic>* problems) {
@@ -382,6 +530,7 @@ std::vector<Diagnostic> validate(const Config& c) {
     if (!is_mode_name(c.auth.mode)) {
         check.fail("auth.mode", "must be a name of 1 to 32 lower-case letters, digits, '_' or '-'");
     }
+    validate_auth(c.auth, &check);
 
     check.range("telemetry.rate_hz", c.telemetry.rate_hz, 0, 1000);
     check.range("telemetry.max_websockets", c.telemetry.max_websockets, 0, 1024);
@@ -510,7 +659,14 @@ std::string to_json(const Config& c) {
                         {"idle_timeout_ms", c.server.idle_timeout_ms}};
     doc["bridge"]    = {{"region", c.bridge.region}, {"stale_after_ms", c.bridge.stale_after_ms}};
     doc["frontend"]  = {{"static_dir", c.frontend.static_dir}};
-    doc["auth"]      = {{"mode", c.auth.mode}};
+    doc["auth"]      = {{"mode", c.auth.mode},
+                        {"credentials_file", c.auth.credentials_file},
+                        {"anonymous_role", c.auth.anonymous_role},
+                        {"session_idle_s", c.auth.session_idle_s},
+                        {"session_max_s", c.auth.session_max_s},
+                        {"max_sessions", c.auth.max_sessions},
+                        {"cookie_secure", c.auth.cookie_secure},
+                        {"allowed_origins", c.auth.allowed_origins}};
     doc["telemetry"] = {{"rate_hz", c.telemetry.rate_hz},
                         {"max_websockets", c.telemetry.max_websockets},
                         {"slow_client", to_string(c.telemetry.slow_client)},

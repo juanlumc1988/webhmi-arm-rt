@@ -22,29 +22,44 @@
 
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <ios>
 #include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include "http_test_util.h"
+#include "webhmi/api/auth_routes.h"
 #include "webhmi/api/bridge_reader.h"
 #include "webhmi/api/fake_bridge.h"
 #include "webhmi/api/routes.h"
 #include "webhmi/bridge/contract.h"
+#include "webhmi/http/auth.h"
+#include "webhmi/http/auth_password.h"
+#include "webhmi/http/cookie.h"
+#include "webhmi/http/middleware.h"
 #include "webhmi/http/router.h"
 #include "webhmi/http/types.h"
+#include "webhmi/security/credentials.h"
+#include "webhmi/security/login.h"
+#include "webhmi/security/password.h"
+#include "webhmi/security/session.h"
 
 using namespace webhmi::api;  // NOLINT(google-build-using-namespace)
 using webhmi::http::Method;
@@ -58,6 +73,12 @@ using webhmi::testing_support::OpenApiValidator;
 namespace {
 
 constexpr std::uint64_t kSecond = 1000000000ULL;
+
+constexpr char kPassword[] = "correct horse battery";
+
+std::string fake_hash() {
+    return "pbkdf2-sha256$100000$" + std::string(22, 'A') + "$" + std::string(43, 'A');
+}
 
 Json load_spec() {
     const std::string path = std::string(WEBHMI_SOURCE_DIR) + "/docs/api/openapi.json";
@@ -151,6 +172,31 @@ protected:
             FAIL() << "cannot load docs/api/openapi.json: " << e.what();
         }
         ASSERT_TRUE(register_routes(&router_, &bridge_, ApiConfig()));
+
+        // The routes of mode `password`, the ones that exist all together, with a verifier that
+        // knows one password: how a password is checked is not what is held to the document here.
+        webhmi::security::Credentials users;
+        std::string why;
+        ASSERT_TRUE(webhmi::security::Credentials::parse("ana:" + fake_hash() + ":operator\n",
+                                                         &users, &why))
+            << why;
+        webhmi::security::SessionConfig sc;
+        sc.max_sessions = 8;
+        sessions_       = std::make_unique<webhmi::security::SessionStore>(sc);
+        throttle_       = std::make_unique<webhmi::security::LoginThrottle>();
+        login_          = std::make_unique<webhmi::security::LoginService>(
+            std::move(users), sessions_.get(), throttle_.get(),
+            [this](std::string_view password, const webhmi::security::PasswordHash&) {
+                if (hold_) {
+                    hold_();
+                }
+                return password == kPassword;
+            });
+        authenticator_ = std::make_unique<webhmi::http::PasswordAuthenticator>(sessions_.get());
+        ASSERT_TRUE(
+            register_auth_routes(&router_, login_.get(), sessions_.get(), AuthRoutesConfig()));
+        chain_.use(webhmi::http::authenticate(authenticator_.get()));
+        handler_ = chain_.wrap([this](const Request& r) { return router_.dispatch(r); });
     }
 
     const OpenApiValidator& validator() const { return *validator_; }
@@ -180,6 +226,47 @@ protected:
             }
         }
         return out;
+    }
+
+    Operation operation(const std::string& method, const std::string& path) const {
+        for (const Operation& op : operations()) {
+            if (op.method == method && op.path == path) {
+                return op;
+            }
+        }
+        ADD_FAILURE() << method << " " << path << " is not in the document";
+        return Operation();
+    }
+
+    // A request through the router alone, and one through the authenticator in front of it.
+    Response post(const std::string& path, const std::string& body,
+                  const std::string& from = "10.0.0.1") const {
+        Request r;
+        r.method         = Method::kPost;
+        r.path           = path;
+        r.body           = body;
+        r.remote_address = from;
+        return router_.dispatch(r);
+    }
+    Response login(const std::string& user, const std::string& password,
+                   const std::string& from = "10.0.0.1") const {
+        return post("/api/v1/auth/login", Json{{"user", user}, {"password", password}}.dump(),
+                    from);
+    }
+    Response via_chain(Method method, const std::string& path, const std::string& cookie) const {
+        Request r;
+        r.method         = method;
+        r.path           = path;
+        r.remote_address = "10.0.0.1";
+        if (!cookie.empty()) {
+            r.headers.emplace_back("Cookie", cookie);
+        }
+        return handler_(r);
+    }
+    // The `Cookie` header a client sends after a login that gave `response`.
+    static std::string cookie_of(const Response& response) {
+        const std::string set = header_of(response, "Set-Cookie");
+        return set.substr(0, set.find(';'));
     }
 
     static Response send(const Router& router, const std::string& method, const std::string& path) {
@@ -260,6 +347,13 @@ protected:
     std::unique_ptr<OpenApiValidator> validator_;
     FakeBridge bridge_;
     Router router_;
+    std::function<void()> hold_;  // run by the verifier, to keep a login in the middle of its check
+    std::unique_ptr<webhmi::security::SessionStore> sessions_;
+    std::unique_ptr<webhmi::security::LoginThrottle> throttle_;
+    std::unique_ptr<webhmi::security::LoginService> login_;
+    std::unique_ptr<webhmi::http::PasswordAuthenticator> authenticator_;
+    webhmi::http::MiddlewareChain chain_;
+    webhmi::http::Handler handler_;
 };
 
 void collect_refs(const Json& node, std::vector<std::string>* out) {
@@ -344,17 +438,35 @@ TEST_F(ApiContract, EveryDocumentedResponseIsOneTheseTestsExercise) {
         components.insert(r.key());
     }
     const std::set<std::string> expected = {"NotFound", "MethodNotAllowed", "BadRequest",
-                                            "InternalError"};
+                                            "Unauthorized", "InternalError"};
     EXPECT_EQ(components, expected);
 
+    // 401 is the authenticator's, in front of every operation that needs a session; the other
+    // codes of the login are its own.
+    const std::set<std::string> read                        = {"200", "401", "405", "500"};
+    const std::map<std::string, std::set<std::string>> want = {
+        {"GET /api/v1/health", {"200", "405", "500"}},
+        {"GET /api/v1/version", read},
+        {"GET /api/v1/status", read},
+        {"GET /api/v1/auth/session", read},
+        {"POST /api/v1/auth/logout", read},
+        {"POST /api/v1/auth/login", {"200", "400", "401", "405", "413", "429", "500", "503"}}};
+    std::set<std::string> seen;
     for (const Operation& op : operations()) {
         std::set<std::string> codes;
         for (const auto& c : op.spec["responses"].items()) {
             codes.insert(c.key());
         }
-        const std::set<std::string> want = {"200", "405", "500"};
-        EXPECT_EQ(codes, want) << op.method << " " << op.path;
+        const std::string name = op.method + " " + op.path;
+        seen.insert(name);
+        const auto it = want.find(name);
+        if (it == want.end()) {
+            ADD_FAILURE() << name << " is documented and nothing here says what it answers";
+            continue;
+        }
+        EXPECT_EQ(codes, it->second) << name;
     }
+    EXPECT_EQ(seen.size(), want.size()) << "an operation of this table is not in the document";
 }
 
 // ---- the routes ------------------------------------------------------------
@@ -378,8 +490,12 @@ TEST_F(ApiContract, TheEndpointsServedAreTheEndpointsDocumented) {
 TEST_F(ApiContract, EveryOperationAnswersAsDocumentedInEveryStateOfTheRtSide) {
     for (const Operation& op : operations()) {
         if (op.method != "GET") {
-            ADD_FAILURE() << op.method << " " << op.path
-                          << " is documented, and this test only knows how to call GET: extend it";
+            // A request with a body, a cookie and a client address: the tests of the session.
+            if (op.path.rfind("/api/v1/auth/", 0) != 0) {
+                ADD_FAILURE() << op.method << " " << op.path
+                              << " is documented, and this test only knows how to call GET: extend "
+                                 "it";
+            }
             continue;
         }
         for (const auto& state : every_state()) {
@@ -511,6 +627,156 @@ TEST_F(ApiContract, TheAnswerToAFailureDoesNotDependOnWhichHandlerFailed) {
     EXPECT_EQ(r.status, 500);
     const auto problems = conformance(r, component_response("InternalError"));
     EXPECT_TRUE(problems.empty()) << joined(problems);
+}
+
+// ---- who is asking ---------------------------------------------------------
+
+TEST_F(ApiContract, ALoginAnswersAsDocumentedAndTheSessionItGivesWorks) {
+    const Operation login_op   = operation("POST", "/api/v1/auth/login");
+    const Operation session_op = operation("GET", "/api/v1/auth/session");
+    const Operation logout_op  = operation("POST", "/api/v1/auth/logout");
+
+    const Response ok = login("ana", kPassword);
+    ASSERT_EQ(ok.status, 200) << ok.body;
+    auto problems = conformance(ok, documented(login_op, 200));
+    EXPECT_TRUE(problems.empty()) << joined(problems) << "\nbody: " << ok.body;
+    EXPECT_EQ(Json::parse(ok.body)["user"], "ana");
+    EXPECT_EQ(Json::parse(ok.body)["role"], "operator");
+    EXPECT_EQ(Json::parse(ok.body)["idle_timeout_s"], 900);
+
+    const std::string cookie = cookie_of(ok);
+    ASSERT_FALSE(cookie.empty());
+    const Response session = via_chain(Method::kGet, "/api/v1/auth/session", cookie);
+    ASSERT_EQ(session.status, 200) << session.body;
+    problems = conformance(session, documented(session_op, 200));
+    EXPECT_TRUE(problems.empty()) << joined(problems) << "\nbody: " << session.body;
+    EXPECT_EQ(Json::parse(session.body)["user"], "ana");
+
+    const Response out = via_chain(Method::kPost, "/api/v1/auth/logout", cookie);
+    ASSERT_EQ(out.status, 200) << out.body;
+    problems = conformance(out, documented(logout_op, 200));
+    EXPECT_TRUE(problems.empty()) << joined(problems) << "\nbody: " << out.body;
+
+    // The cookie that logged out is of no use any more.
+    EXPECT_EQ(via_chain(Method::kGet, "/api/v1/auth/session", cookie).status, 401);
+}
+
+TEST_F(ApiContract, ARefusedLoginAnswersAsDocumented) {
+    const Operation login_op = operation("POST", "/api/v1/auth/login");
+
+    const Response wrong = login("ana", "wrong");
+    EXPECT_EQ(wrong.status, 401);
+    auto problems = conformance(wrong, documented(login_op, 401));
+    EXPECT_TRUE(problems.empty()) << joined(problems) << "\nbody: " << wrong.body;
+    const Response nobody = login("nobody", kPassword);
+    EXPECT_EQ(nobody.status, 401);
+    EXPECT_EQ(nobody.body, wrong.body) << "an unknown user is told apart from a wrong password";
+
+    const Response bad = post("/api/v1/auth/login", R"({"user":"ana"})");
+    EXPECT_EQ(bad.status, 400);
+    problems = conformance(bad, documented(login_op, 400));
+    EXPECT_TRUE(problems.empty()) << joined(problems) << "\nbody: " << bad.body;
+
+    const Response big = post("/api/v1/auth/login", std::string(kMaxLoginBody + 1, 'x'));
+    EXPECT_EQ(big.status, 413);
+    problems = conformance(big, documented(login_op, 413));
+    EXPECT_TRUE(problems.empty()) << joined(problems) << "\nbody: " << big.body;
+}
+
+TEST_F(ApiContract, ATooEagerClientAnswersAsDocumented) {
+    const Operation login_op = operation("POST", "/api/v1/auth/login");
+    for (int i = 0; i < 5; ++i) {
+        EXPECT_EQ(login("ana", "wrong", "10.9.9.9").status, 401) << i;
+    }
+    // Even the right password is not looked at now.
+    const Response r = login("ana", kPassword, "10.9.9.9");
+    EXPECT_EQ(r.status, 429) << r.body;
+    const auto problems = conformance(r, documented(login_op, 429));
+    EXPECT_TRUE(problems.empty()) << joined(problems) << "\nbody: " << r.body;
+    EXPECT_EQ(header_of(r, "Retry-After"), "1");
+    // Another client is not touched by it.
+    EXPECT_EQ(login("ana", kPassword, "10.9.9.10").status, 200);
+}
+
+TEST_F(ApiContract, ALoginMadeWhileAnotherIsCheckedAnswersAsDocumented) {
+    const Operation login_op = operation("POST", "/api/v1/auth/login");
+    std::promise<void> inside;
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    std::atomic<int> calls{0};
+    hold_ = [&] {
+        if (calls.fetch_add(1) == 0) {
+            inside.set_value();
+            released.wait();
+        }
+    };
+    Response first;
+    std::thread other([&] { first = login("ana", kPassword, "10.0.0.2"); });
+    inside.get_future().wait();
+
+    const Response busy = login("ana", kPassword, "10.0.0.3");
+    release.set_value();
+    other.join();
+
+    EXPECT_EQ(first.status, 200);
+    EXPECT_EQ(busy.status, 503) << busy.body;
+    const auto problems = conformance(busy, documented(login_op, 503));
+    EXPECT_TRUE(problems.empty()) << joined(problems) << "\nbody: " << busy.body;
+    EXPECT_EQ(header_of(busy, "Retry-After"), "1");
+}
+
+TEST_F(ApiContract, TheLoginRequestSchemaIsWhatTheServerTakes) {
+    const Json schema = deref(Json{{"$ref", "#/components/schemas/LoginRequest"}});
+    const Json media =
+        operation("POST", "/api/v1/auth/login").spec["requestBody"]["content"]["application/json"];
+    EXPECT_EQ(media["schema"]["$ref"], "#/components/schemas/LoginRequest");
+
+    // What the schema takes is not answered 400.
+    for (const char* body : {R"({"user":"ana","password":"x"})", R"({"user":"","password":""})",
+                             R"({"password":"x","user":"ana"})"}) {
+        EXPECT_TRUE(validator().validate(schema, Json::parse(body)).empty()) << body;
+        EXPECT_NE(post("/api/v1/auth/login", body).status, 400) << body;
+    }
+    // What it does not take is.
+    for (const char* body :
+         {R"({"user":"ana"})", R"({"password":"x"})", R"({"user":"ana","password":"x","x":1})",
+          R"({"user":1,"password":"x"})", R"({"user":"ana","password":null})", R"([])", R"("ana")",
+          R"(null)"}) {
+        EXPECT_FALSE(validator().validate(schema, Json::parse(body)).empty()) << body;
+        EXPECT_EQ(post("/api/v1/auth/login", body).status, 400) << body;
+    }
+    EXPECT_EQ(post("/api/v1/auth/login", "{not json").status, 400);
+    EXPECT_EQ(post("/api/v1/auth/login", "").status, 400);
+}
+
+TEST_F(ApiContract, TheDocumentSaysWhichOperationsNeedASessionAndTheServerAgrees) {
+    EXPECT_EQ(spec()["security"], (Json::array({Json{{"cookieAuth", Json::array()}}})))
+        << "the default is: a session is needed";
+    const Json scheme = spec()["components"]["securitySchemes"]["cookieAuth"];
+    EXPECT_EQ(scheme["type"], "apiKey");
+    EXPECT_EQ(scheme["in"], "cookie");
+    EXPECT_EQ(scheme["name"], webhmi::http::kSessionCookie);
+
+    std::set<std::string> open;
+    for (const Operation& op : operations()) {
+        const bool documented_open = op.spec.contains("security") && op.spec["security"].empty();
+        Method method{};
+        ASSERT_TRUE(webhmi::http::parse_method(op.method, &method));
+        EXPECT_EQ(documented_open, webhmi::http::access_for(method, op.path).open)
+            << op.method << " " << op.path << ": the document and the authenticator differ";
+        if (documented_open) {
+            open.insert(op.method + " " + op.path);
+            continue;
+        }
+        // Without a session: 401, as documented.
+        const Response r = via_chain(method, op.path, "");
+        EXPECT_EQ(r.status, 401) << op.method << " " << op.path;
+        const auto problems = conformance(r, documented(op, 401));
+        EXPECT_TRUE(problems.empty())
+            << op.method << " " << op.path << joined(problems) << "\nbody: " << r.body;
+    }
+    const std::set<std::string> expected = {"GET /api/v1/health", "POST /api/v1/auth/login"};
+    EXPECT_EQ(open, expected) << "what is open to anyone is a decision, not an accident";
 }
 
 // ---- the contract test has to be able to fail ------------------------------

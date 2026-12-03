@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
 #include <nlohmann/json_fwd.hpp>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -35,6 +36,7 @@
 #include "webhmi/http/types.h"
 #include "webhmi/platform/fake_os_resources.h"
 #include "webhmi/platform/os_resources.h"
+#include "webhmi/security/password.h"
 
 using nlohmann::json;
 using namespace webhmi::daemon;  // NOLINT(google-build-using-namespace)
@@ -211,7 +213,7 @@ TEST(Daemon, ThroughTheChainAnAuthenticatorProtectsTheApiAndTheFrontEndAlike) {
         http::IAuthenticator* target;
     };
     Daemon::Dependencies dependencies;
-    dependencies.auth_factory = [&denier](const std::string&,
+    dependencies.auth_factory = [&denier](const std::string&, webhmi::security::Role,
                                           std::string*) -> std::unique_ptr<http::IAuthenticator> {
         return std::make_unique<Borrowed>(&denier);
     };
@@ -258,6 +260,161 @@ TEST(Daemon, AnAuthenticationModeThatDoesNotExistStopsTheStart) {
     EXPECT_FALSE(daemon.start(options, &error));
     EXPECT_NE(error.find("'basic'"), std::string::npos) << error;
     EXPECT_FALSE(daemon.running()) << "never running open when protection was asked for";
+}
+
+namespace {
+
+// A credentials file with two users, whose passwords are "ana-password-1" and "bob-password-1",
+// made with the least work the format allows so that the tests do not wait for the hash.
+std::string write_credentials(const TempTree& tree, mode_t mode = 0600) {
+    const auto line = [](const char* user, const char* password, const char* role) {
+        webhmi::security::PasswordHash hash;
+        EXPECT_TRUE(webhmi::security::make_password_hash(password, 100000, &hash));
+        return std::string(user) + ":" + webhmi::security::format_password_hash(hash) + ":" + role +
+               "\n";
+    };
+    // The hashes are made once: each is the work of a login, and nothing here is about them.
+    static const std::string kUsers =
+        line("ana", "ana-password-1", "operator") + line("bob", "bob-password-1", "viewer");
+    TempTree::write(tree.outside(), "credentials", kUsers);
+    const std::string path = (tree.outside() / "credentials").string();
+    EXPECT_EQ(::chmod(path.c_str(), mode), 0);
+    return path;
+}
+
+std::string login_body(const char* user, const char* password) {
+    return json{{"user", user}, {"password", password}}.dump();
+}
+
+// The `Cookie` header that a login's answer gives; "" if it sets none.
+std::string cookie_header(const webhmi::testing_support::HttpResult& login) {
+    const std::string set = login.header("Set-Cookie");
+    return set == "<absent>" ? "" : "Cookie: " + set.substr(0, set.find(';')) + "\r\n";
+}
+
+}  // namespace
+
+TEST(Daemon, InPasswordModeTheApiNeedsASessionAndThePageDoesNot) {
+    const TempTree tree;
+    tree.write_site("index.html", "<html>hmi</html>");
+    config::Config options        = local_config();
+    options.frontend.static_dir   = tree.site().string();
+    options.auth.mode             = "password";
+    options.auth.credentials_file = write_credentials(tree);
+
+    std::vector<std::string> log;
+    Daemon::Dependencies dependencies;
+    dependencies.log = [&log](config::LogLevel, const std::string& line) { log.push_back(line); };
+    Daemon daemon(std::move(dependencies));
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    const std::uint16_t port = daemon.port();
+
+    // Open to anyone: the page that has the login form, and the probe.
+    EXPECT_EQ(http_exchange(port, "GET", "/").body, "<html>hmi</html>");
+    EXPECT_EQ(http_exchange(port, "GET", "/api/v1/health").status, 200);
+    // Not to anyone: the rest of the API, whatever the method, and what does not exist.
+    for (const char* path : {"/api/v1/status", "/api/v1/version", "/api/v1/auth/session",
+                             "/api/v1/telemetry", "/api/v1/nothing"}) {
+        EXPECT_EQ(http_exchange(port, "GET", path).status, 401) << path;
+    }
+    EXPECT_EQ(http_exchange(port, "POST", "/api/v1/auth/logout").status, 401);
+
+    const auto wrong =
+        http_exchange(port, "POST", "/api/v1/auth/login", "", login_body("ana", "not-it"));
+    EXPECT_EQ(wrong.status, 401) << wrong.raw;
+    EXPECT_EQ(wrong.header("Set-Cookie"), "<absent>");
+
+    const auto ana =
+        http_exchange(port, "POST", "/api/v1/auth/login", "", login_body("ana", "ana-password-1"));
+    ASSERT_EQ(ana.status, 200) << ana.raw;
+    const std::string cookie = cookie_header(ana);
+    ASSERT_FALSE(cookie.empty()) << ana.raw;
+    EXPECT_NE(ana.header("Set-Cookie").find("HttpOnly"), std::string::npos);
+    EXPECT_NE(ana.header("Set-Cookie").find("SameSite=Strict"), std::string::npos);
+
+    const auto status = http_exchange(port, "GET", "/api/v1/status", cookie);
+    EXPECT_EQ(status.status, 200) << status.raw;
+    const auto who = http_exchange(port, "GET", "/api/v1/auth/session", cookie);
+    ASSERT_EQ(who.status, 200);
+    EXPECT_EQ(json::parse(who.body)["user"], "ana");
+    EXPECT_EQ(json::parse(who.body)["role"], "operator");
+    EXPECT_EQ(json::parse(who.body)["auth"], "password");
+
+    EXPECT_EQ(http_exchange(port, "POST", "/api/v1/auth/logout", cookie).status, 200);
+    EXPECT_EQ(http_exchange(port, "GET", "/api/v1/status", cookie).status, 401)
+        << "a cookie that logged out is of no use";
+
+    const auto bob =
+        http_exchange(port, "POST", "/api/v1/auth/login", "", login_body("bob", "bob-password-1"));
+    ASSERT_EQ(bob.status, 200) << bob.raw;
+    EXPECT_EQ(
+        json::parse(
+            http_exchange(port, "GET", "/api/v1/auth/session", cookie_header(bob)).body)["role"],
+        "viewer");
+
+    // Neither a password nor a hash goes to the log.
+    for (const std::string& line : log) {
+        EXPECT_EQ(line.find("password-1"), std::string::npos) << line;
+        EXPECT_EQ(line.find("pbkdf2"), std::string::npos) << line;
+    }
+}
+
+TEST(Daemon, WithoutLoginTheSessionRouteSaysSoAndNothingElseOfTheAuthExists) {
+    config::Config options      = local_config();
+    options.auth.anonymous_role = "operator";
+    Daemon daemon;
+    ASSERT_TRUE(daemon.start(options, nullptr));
+
+    const auto who = http_exchange(daemon.port(), "GET", "/api/v1/auth/session");
+    ASSERT_EQ(who.status, 200) << who.raw;
+    const json body = json::parse(who.body);
+    EXPECT_EQ(body["auth"], "none");
+    EXPECT_EQ(body["user"], "");
+    EXPECT_EQ(body["role"], "operator") << "the anonymous role is what every request has";
+    EXPECT_EQ(body["idle_timeout_s"], 0);
+    EXPECT_EQ(http_exchange(daemon.port(), "POST", "/api/v1/auth/login", "",
+                            login_body("ana", "ana-password-1"))
+                  .status,
+              404)
+        << "there is no login to make";
+    EXPECT_EQ(http_exchange(daemon.port(), "POST", "/api/v1/auth/logout").status, 404);
+}
+
+TEST(Daemon, PasswordModeNeedsUsableCredentialsOrItDoesNotStart) {
+    const TempTree tree;
+    const std::string good = write_credentials(tree);
+
+    const auto starts = [](const config::Config& options, std::string* error) {
+        Daemon daemon;
+        const bool ok = daemon.start(options, error);
+        EXPECT_EQ(daemon.running(), ok);
+        return ok;
+    };
+    config::Config options = local_config();
+    options.auth.mode      = "password";
+
+    std::string error;
+    options.auth.credentials_file = good;
+    EXPECT_TRUE(starts(options, &error)) << error;
+
+    // Never running open when protection was asked for.
+    options.auth.credentials_file = "";
+    EXPECT_FALSE(starts(options, &error));
+    EXPECT_FALSE(error.empty());
+
+    options.auth.credentials_file = (tree.outside() / "missing").string();
+    EXPECT_FALSE(starts(options, &error));
+    EXPECT_NE(error.find("missing"), std::string::npos) << error;
+
+    options.auth.credentials_file = write_credentials(tree, 0644);
+    EXPECT_FALSE(starts(options, &error)) << "a file that others can read";
+    EXPECT_NE(error.find("credentials"), std::string::npos) << error;
+
+    TempTree::write(tree.outside(), "empty", "");
+    ASSERT_EQ(::chmod((tree.outside() / "empty").string().c_str(), 0600), 0);
+    options.auth.credentials_file = (tree.outside() / "empty").string();
+    EXPECT_FALSE(starts(options, &error)) << "a file with no user";
 }
 
 TEST(Daemon, AFrontEndThatCannotBeLoadedStopsTheStart) {

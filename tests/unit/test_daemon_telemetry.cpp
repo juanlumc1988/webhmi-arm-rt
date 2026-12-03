@@ -219,7 +219,7 @@ TEST(DaemonTelemetry, TheUpgradeIsRefusedAsAnyRequestIsByTheAuthentication) {
         }
     };
     Daemon::Dependencies dependencies;
-    dependencies.auth_factory = [](const std::string&,
+    dependencies.auth_factory = [](const std::string&, webhmi::security::Role,
                                    std::string*) -> std::unique_ptr<http::IAuthenticator> {
         return std::make_unique<NeedsAToken>();
     };

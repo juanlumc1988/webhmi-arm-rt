@@ -71,6 +71,21 @@ if(WEBHMI_RT_LIBRARY)
     target_link_libraries(webhmi_bridge PUBLIC ${WEBHMI_RT_LIBRARY})
 endif()
 
+# What the login needs (docs/adr/0008): SHA-256, HMAC, PBKDF2, random bytes and the text
+# encodings of a token and a hash. In the tree, so that no TLS library comes in for it; nothing here
+# uses the HTTP library or the bridge.
+add_library(webhmi_security STATIC
+    src/security/sha256.cpp
+    src/security/random.cpp
+    src/security/password.cpp
+    src/security/credentials.cpp
+    src/security/session.cpp
+    src/security/login.cpp)
+add_library(webhmi::security ALIAS webhmi_security)
+target_include_directories(webhmi_security PUBLIC include)
+target_link_libraries(webhmi_security PUBLIC Threads::Threads)
+webhmi_configure(webhmi_security 17)
+
 # The application's HTTP vocabulary, router and server interface. No HTTP
 # library in here: adapters for those are separate targets.
 add_library(webhmi_http STATIC
@@ -81,24 +96,15 @@ add_library(webhmi_http STATIC
     src/http/static_loader.cpp
     src/http/middleware.cpp
     src/http/auth.cpp
+    src/http/auth_password.cpp
+    src/http/cookie.cpp
     src/http/limits.cpp
     src/http/audit.cpp
     src/http/ws_support.cpp)
 add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
+target_link_libraries(webhmi_http PUBLIC webhmi::security)
 webhmi_configure(webhmi_http 17)
-
-# What the login needs (docs/adr/0008): SHA-256, HMAC, PBKDF2, random bytes and the text
-# encodings of a token and a hash. In the tree, so that no TLS library comes in for it; nothing here
-# uses the HTTP library or the bridge.
-add_library(webhmi_security STATIC
-    src/security/sha256.cpp
-    src/security/random.cpp
-    src/security/password.cpp
-    src/security/credentials.cpp)
-add_library(webhmi::security ALIAS webhmi_security)
-target_include_directories(webhmi_security PUBLIC include)
-webhmi_configure(webhmi_security 17)
 
 # The telemetry of the web side (E4, docs/adr/0007): the pump that takes the RT side's events off the
 # ring and the messages the clients get. It sees the bridge reader as an interface and the
@@ -185,6 +191,7 @@ if(WEBHMI_BUILD_SERVER)
     # The API: the endpoints and the reader of the bridge behind them. JSON is
     # included only from the sources, not from the public headers.
     add_library(webhmi_api STATIC
+        src/api/auth_routes.cpp
         src/api/routes.cpp
         src/api/shm_bridge_reader.cpp)
     add_library(webhmi::api ALIAS webhmi_api)

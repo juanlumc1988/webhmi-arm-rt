@@ -36,7 +36,16 @@ constexpr Profile kProfiles[] = {
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
-  "auth": { "mode": "none" },
+  "auth": {
+    "mode": "none",
+    "credentials_file": "",
+    "anonymous_role": "viewer",
+    "session_idle_s": 900,
+    "session_max_s": 28800,
+    "max_sessions": 8,
+    "cookie_secure": true,
+    "allowed_origins": []
+  },
   "telemetry": { "rate_hz": 50, "max_websockets": 16, "slow_client": "drop", "slow_client_ms": 5000 },
   "resources": {
     "cpu_affinity": [],
@@ -59,7 +68,16 @@ constexpr Profile kProfiles[] = {
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
-  "auth": { "mode": "none" },
+  "auth": {
+    "mode": "none",
+    "credentials_file": "",
+    "anonymous_role": "viewer",
+    "session_idle_s": 900,
+    "session_max_s": 28800,
+    "max_sessions": 2,
+    "cookie_secure": true,
+    "allowed_origins": []
+  },
   "telemetry": { "rate_hz": 2, "max_websockets": 1, "slow_client": "disconnect", "slow_client_ms": 3000 },
   "resources": {
     "cpu_affinity": [],
@@ -82,7 +100,16 @@ constexpr Profile kProfiles[] = {
   },
   "bridge": { "region": "/webhmi", "stale_after_ms": 1000 },
   "frontend": { "static_dir": "" },
-  "auth": { "mode": "none" },
+  "auth": {
+    "mode": "none",
+    "credentials_file": "",
+    "anonymous_role": "viewer",
+    "session_idle_s": 900,
+    "session_max_s": 28800,
+    "max_sessions": 4,
+    "cookie_secure": true,
+    "allowed_origins": []
+  },
   "telemetry": { "rate_hz": 10, "max_websockets": 4, "slow_client": "disconnect", "slow_client_ms": 5000 },
   "resources": {
     "cpu_affinity": [],

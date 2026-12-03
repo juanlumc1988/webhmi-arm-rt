@@ -11,11 +11,13 @@
 #include <utility>
 #include <vector>
 
+#include "webhmi/api/auth_routes.h"
 #include "webhmi/api/routes.h"
 #include "webhmi/api/shm_bridge_reader.h"
 #include "webhmi/bridge/shm_region.h"
 #include "webhmi/config/config.h"
 #include "webhmi/http/auth.h"
+#include "webhmi/http/auth_password.h"
 #include "webhmi/http/limits.h"
 #include "webhmi/http/middleware.h"
 #include "webhmi/http/router.h"
@@ -24,6 +26,10 @@
 #include "webhmi/http/types.h"
 #include "webhmi/http/websocket.h"
 #include "webhmi/platform/apply_resources.h"
+#include "webhmi/security/credentials.h"
+#include "webhmi/security/login.h"
+#include "webhmi/security/role.h"
+#include "webhmi/security/session.h"
 #include "webhmi/telemetry/hub.h"
 #include "webhmi/telemetry/pump.h"
 
@@ -145,10 +151,34 @@ bool Daemon::start(const config::Config& config, std::string* error) {
     // Everything is built into locals and only moved into the members once it has
     // all worked, so that a failure leaves the object as it was.
     std::string reason;
-    std::unique_ptr<http::IAuthenticator> authenticator =
-        dependencies_.auth_factory(config.auth.mode, &reason);
-    if (!authenticator) {
-        return fail(reason);
+    // Who may ask: nobody is asked (mode none: every request is anonymous), or a login and
+    // sessions (mode password: the users are read now, and a file that is not right stops the
+    // start).
+    security::Role anonymous = security::Role::kViewer;
+    security::parse_role(config.auth.anonymous_role, &anonymous);
+    std::unique_ptr<http::IAuthenticator> authenticator;
+    std::unique_ptr<security::SessionStore> sessions;
+    std::unique_ptr<security::LoginThrottle> throttle;
+    std::unique_ptr<security::LoginService> login;
+    if (config.auth.mode == "password") {
+        security::Credentials users;
+        if (!security::Credentials::load_file(config.auth.credentials_file, &users, &reason)) {
+            return fail(reason);
+        }
+        security::SessionConfig session_config;
+        session_config.idle_s       = config.auth.session_idle_s;
+        session_config.max_s        = config.auth.session_max_s;
+        session_config.max_sessions = config.auth.max_sessions;
+        sessions                    = std::make_unique<security::SessionStore>(session_config);
+        throttle                    = std::make_unique<security::LoginThrottle>();
+        login         = std::make_unique<security::LoginService>(std::move(users), sessions.get(),
+                                                                 throttle.get());
+        authenticator = std::make_unique<http::PasswordAuthenticator>(sessions.get());
+    } else {
+        authenticator = dependencies_.auth_factory(config.auth.mode, anonymous, &reason);
+        if (!authenticator) {
+            return fail(reason);
+        }
     }
 
     http::StaticSite site;
@@ -176,6 +206,11 @@ bool Daemon::start(const config::Config& config, std::string* error) {
     if (!api::register_routes(&router, reader.get(), api_config)) {
         return fail("the API routes could not be registered");
     }
+    api::AuthRoutesConfig auth_routes;
+    auth_routes.cookie_secure = config.auth.cookie_secure;
+    if (!api::register_auth_routes(&router, login.get(), sessions.get(), auth_routes)) {
+        return fail("the authentication routes could not be registered");
+    }
     const bool telemetry = telemetry_enabled(config);
     if (telemetry && !router.add(http::Method::kGet, kTelemetryPath, upgrade_required)) {
         return fail("the telemetry route could not be registered");
@@ -183,6 +218,9 @@ bool Daemon::start(const config::Config& config, std::string* error) {
 
     reader_        = std::move(reader);
     authenticator_ = std::move(authenticator);
+    sessions_      = std::move(sessions);
+    throttle_      = std::move(throttle);
+    login_         = std::move(login);
     site_          = std::move(site);
     router_        = std::move(router);
     if (!config.frontend.static_dir.empty()) {

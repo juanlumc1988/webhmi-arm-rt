@@ -6,9 +6,102 @@
     "description": "The HTTP API of the web HMI. Every response is JSON and is not to be cached. The tests hold the server to this document: a field the server sends that is not described here, or one described here that it does not send, fails them.\n\nCounters are exact integers up to 2^64-1. A client that parses JSON numbers as IEEE doubles (JavaScript) loses precision above 2^53; none of the counters here reaches that in practice (a cycle counter at 1 kHz takes about 285,000 years)."
   },
   "paths": {
+    "/api/v1/auth/session": {
+      "get": {
+        "operationId": "getSession",
+        "summary": "Who is asking",
+        "description": "The identity of the request. With `auth.mode` `none` there is no login: this is the only operation of the `auth` group that exists, `auth` is `none`, `user` is empty and `role` is the configured anonymous role. The page asks it first, to know whether to show a login form and which controls to offer.",
+        "responses": {
+          "200": {
+            "description": "The identity of the request.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "summary": "Start a session",
+        "description": "Only with `auth.mode` `password`. The session is the cookie `webhmi_session` (`HttpOnly`, `SameSite=Strict`, `Path=/api`, `Secure` unless `auth.cookie_secure` is off). A client that fails five times in a row is refused for a time that doubles from 1 s to 60 s (429); only one password is checked at a time, and a login that arrives meanwhile is told to try again (503). A wrong user and a wrong password are answered alike.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoginRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The session has started: the cookie is set.",
+            "headers": {
+              "Cache-Control": { "$ref": "#/components/headers/NoStore" },
+              "Set-Cookie": { "$ref": "#/components/headers/SetCookie" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } }
+          },
+          "400": {
+            "description": "The body is not exactly `{\"user\": \"...\", \"password\": \"...\"}`.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": {
+            "description": "The user or the password is wrong (it does not say which).",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "413": {
+            "description": "The body is larger than a login can be.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "429": {
+            "description": "This client has failed too often: no password has been checked. Try again after `Retry-After` seconds.",
+            "headers": {
+              "Cache-Control": { "$ref": "#/components/headers/NoStore" },
+              "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": {
+            "description": "Another login is being checked, or no session could be made. Try again after `Retry-After` seconds.",
+            "headers": {
+              "Cache-Control": { "$ref": "#/components/headers/NoStore" },
+              "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "summary": "End the session",
+        "description": "Only with `auth.mode` `password`. The session ends at once, WebSocket connections of it included, and the cookie is cleared.",
+        "responses": {
+          "200": {
+            "description": "The session has ended.",
+            "headers": {
+              "Cache-Control": { "$ref": "#/components/headers/NoStore" },
+              "Set-Cookie": { "$ref": "#/components/headers/SetCookie" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoggedOut" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "getHealth",
+        "security": [],
         "summary": "Liveness of this process",
         "description": "Answers whenever the process is serving. It does not depend on the real-time side, so a monitor can tell this process being down from the real-time process being down.",
         "responses": {
@@ -32,6 +125,7 @@
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Version" } } }
           },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
@@ -48,13 +142,23 @@
             "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Status" } } }
           },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" },
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
     }
   },
+  "security": [{ "cookieAuth": [] }],
   "components": {
+    "securitySchemes": {
+      "cookieAuth": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "webhmi_session",
+        "description": "The session cookie that `login` sets. Needed by every operation but `getHealth` and `login`, and only when `auth.mode` is `password`: with `none` nothing is needed."
+      }
+    },
     "headers": {
       "NoStore": {
         "description": "Always `no-store`: a status that is a minute old must not look current.",
@@ -63,6 +167,14 @@
       "Allow": {
         "description": "The methods the resource supports.",
         "schema": { "type": "string" }
+      },
+      "RetryAfter": {
+        "description": "Whole seconds to wait before the next try.",
+        "schema": { "type": "string", "minLength": 1, "maxLength": 3 }
+      },
+      "SetCookie": {
+        "description": "The session cookie, `webhmi_session`: set on login, cleared on logout.",
+        "schema": { "type": "string", "minLength": 1 }
       }
     },
     "responses": {
@@ -71,12 +183,16 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "MethodNotAllowed": {
-        "description": "The resource does not support this method. Everything here is read-only.",
+        "description": "The resource does not support this method.",
         "headers": { "Allow": { "$ref": "#/components/headers/Allow" } },
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "BadRequest": {
         "description": "The request is not well formed: a path or query that is not correctly percent-encoded.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Unauthorized": {
+        "description": "The operation needs a session and the request has none, or has one that has ended or never was. Only with `auth.mode` `password`: the cookie is `webhmi_session`.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "InternalError": {
@@ -101,6 +217,33 @@
             }
           }
         }
+      },
+      "Session": {
+        "type": "object",
+        "required": ["user", "role", "auth", "idle_timeout_s"],
+        "additionalProperties": false,
+        "properties": {
+          "user": { "type": "string", "description": "The user of the session; empty when there is no login (`auth` is `none`)." },
+          "role": { "type": "string", "enum": ["viewer", "operator"], "description": "`viewer` reads; `operator` also gives commands." },
+          "auth": { "type": "string", "enum": ["none", "password"], "description": "How the server identifies who asks (`auth.mode`)." },
+          "idle_timeout_s": { "type": "integer", "minimum": 0, "description": "Seconds without use after which a session ends; 0 when there is no login." }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "description": "Exactly these two fields, and at most 1024 bytes in all. What is not a user or a password gets 401, not 400.",
+        "required": ["user", "password"],
+        "additionalProperties": false,
+        "properties": {
+          "user": { "type": "string" },
+          "password": { "type": "string" }
+        }
+      },
+      "LoggedOut": {
+        "type": "object",
+        "required": ["logged_out"],
+        "additionalProperties": false,
+        "properties": { "logged_out": { "type": "boolean", "enum": [true] } }
       },
       "Health": {
         "type": "object",

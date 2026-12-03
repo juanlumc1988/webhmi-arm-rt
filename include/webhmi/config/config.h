@@ -101,7 +101,14 @@ struct FrontendSettings {
 };
 
 struct AuthSettings {
-    std::string mode;
+    std::string mode;                  // "none" or "password" (docs/adr/0008)
+    std::string credentials_file;      // password mode: the users; empty in mode none
+    std::string anonymous_role;        // mode none: "viewer" or "operator", what a request may do
+    std::uint32_t session_idle_s = 0;  // a session ends after this long without use
+    std::uint32_t session_max_s  = 0;  // and this long after the login, used or not
+    std::uint32_t max_sessions   = 0;  // the table is this big; the least recently used goes
+    bool cookie_secure           = true;       // the session cookie is for HTTPS only
+    std::vector<std::string> allowed_origins;  // besides the Host's own, for the Origin check
 };
 
 struct TelemetrySettings {

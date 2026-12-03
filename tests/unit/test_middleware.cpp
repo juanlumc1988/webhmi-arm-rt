@@ -324,16 +324,20 @@ TEST(Authenticate, EveryRequestIsCheckedNothingIsRemembered) {
 
 TEST(MakeAuthenticator, NoneAllowsAndAnythingElseIsAnErrorNotAnOpenDoor) {
     std::string error;
-    const std::unique_ptr<IAuthenticator> none = make_authenticator("none", &error);
+    const std::unique_ptr<IAuthenticator> none =
+        make_authenticator("none", webhmi::security::Role::kViewer, &error);
     ASSERT_NE(none, nullptr) << error;
     EXPECT_EQ(none->check(get("/")).outcome, AuthResult::Outcome::kAllow);
 
-    for (const char* mode : {"basic", "token", "None", "NONE", "", " none", "none "}) {
+    // "password" is the daemon's to build, with its users and its sessions.
+    for (const char* mode : {"basic", "token", "None", "NONE", "", " none", "none ", "password"}) {
         error.clear();
-        EXPECT_EQ(make_authenticator(mode, &error), nullptr) << "'" << mode << "'";
+        EXPECT_EQ(make_authenticator(mode, webhmi::security::Role::kViewer, &error), nullptr)
+            << "'" << mode << "'";
         EXPECT_NE(error.find("not available"), std::string::npos) << error;
     }
-    EXPECT_EQ(make_authenticator("token", nullptr), nullptr) << "an error text is optional";
+    EXPECT_EQ(make_authenticator("token", webhmi::security::Role::kViewer, nullptr), nullptr)
+        << "an error text is optional";
 }
 
 // ---- limits -------------------------------------------------------------------------

@@ -13,11 +13,14 @@
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>  // IWYU pragma: keep
+
 #include <gtest/gtest.h>
 
 #include "config_test_util.h"
 
 using namespace webhmi::config;  // NOLINT(google-build-using-namespace)
+using nlohmann::json;
 using webhmi::testing_support::describe;
 using webhmi::testing_support::has_problem_at;
 using webhmi::testing_support::kCompleteValid;
@@ -41,7 +44,9 @@ TEST(Config, EverySettingCanBeOverridden) {
                     "idle_timeout_ms": 13 },
         "bridge": { "region": "/rt-2", "stale_after_ms": 500 },
         "frontend": { "static_dir": "/srv/web" },
-        "auth": { "mode": "none" },
+        "auth": { "mode": "none", "anonymous_role": "operator", "session_idle_s": 60,
+                  "session_max_s": 600, "max_sessions": 3, "cookie_secure": false,
+                  "allowed_origins": ["https://hmi.example", "http://10.0.0.5:8080"] },
         "telemetry": { "rate_hz": 7, "max_websockets": 5, "slow_client": "disconnect",
                        "slow_client_ms": 1234 },
         "resources": { "cpu_affinity": [0, 2], "scheduler": "idle", "nice": 5,
@@ -61,6 +66,13 @@ TEST(Config, EverySettingCanBeOverridden) {
     EXPECT_EQ(c.bridge.region, "/rt-2");
     EXPECT_EQ(c.bridge.stale_after_ms, 500U);
     EXPECT_EQ(c.frontend.static_dir, "/srv/web");
+    EXPECT_EQ(c.auth.anonymous_role, "operator");
+    EXPECT_EQ(c.auth.session_idle_s, 60U);
+    EXPECT_EQ(c.auth.session_max_s, 600U);
+    EXPECT_EQ(c.auth.max_sessions, 3U);
+    EXPECT_FALSE(c.auth.cookie_secure);
+    EXPECT_EQ(c.auth.allowed_origins,
+              (std::vector<std::string>{"https://hmi.example", "http://10.0.0.5:8080"}));
     EXPECT_EQ(c.telemetry.rate_hz, 7U);
     EXPECT_EQ(c.telemetry.max_websockets, 5U);
     EXPECT_EQ(c.telemetry.slow_client, SlowClientPolicy::kDisconnect);
@@ -266,6 +278,15 @@ TEST(ConfigKeys, EverySettingRefusesTheWrongType) {
         {"bridge", "stale_after_ms", "\"1\""},
         {"frontend", "static_dir", "[]"},
         {"auth", "mode", "0"},
+        {"auth", "credentials_file", "1"},
+        {"auth", "anonymous_role", "true"},
+        {"auth", "session_idle_s", "\"900\""},
+        {"auth", "session_max_s", "1.5"},
+        {"auth", "max_sessions", "-1"},
+        {"auth", "cookie_secure", "\"yes\""},
+        {"auth", "cookie_secure", "1"},
+        {"auth", "allowed_origins", "\"http://a\""},
+        {"auth", "allowed_origins", "[1]"},
         {"telemetry", "rate_hz", "\"10\""},
         {"telemetry", "max_websockets", "false"},
         {"telemetry", "slow_client_ms", "\"soon\""},
@@ -459,6 +480,91 @@ TEST(ConfigRanges, TheStringsAreChecked) {
     }
     EXPECT_TRUE(load_file(with("auth", "mode", "\"basic-2\"")).ok())
         << "a name is a name: whether that mode exists is for the daemon to say at start-up";
+}
+
+TEST(ConfigAuth, PasswordModeNeedsItsFileAndTheOtherModesDoNotTakeOne) {
+    EXPECT_TRUE(
+        load_file(R"({"auth":{"mode":"password","credentials_file":"/etc/webhmi/users"}})").ok());
+    const LoadResult none = load_file(R"({"auth":{"mode":"password"}})");
+    ASSERT_FALSE(none.ok());
+    EXPECT_TRUE(has_problem_at(none, "auth.credentials_file")) << describe(none);
+
+    const LoadResult extra = load_file(R"({"auth":{"mode":"none","credentials_file":"/x"}})");
+    ASSERT_FALSE(extra.ok()) << "a file that is ignored is a protection that is not there";
+    EXPECT_TRUE(has_problem_at(extra, "auth.credentials_file")) << describe(extra);
+
+    EXPECT_FALSE(
+        load_file(with("auth", "credentials_file", "\"" + std::string(4097, 'a') + "\"")).ok());
+}
+
+TEST(ConfigAuth, TheAnonymousRoleIsOneOfTheTwoAndIsForModeNoneOnly) {
+    for (const char* role : {"viewer", "operator"}) {
+        EXPECT_TRUE(load_file(with("auth", "anonymous_role", std::string("\"") + role + "\"")).ok())
+            << role;
+    }
+    for (const char* role : {"", "Viewer", "admin", "operator ", "root"}) {
+        const LoadResult r =
+            load_file(with("auth", "anonymous_role", std::string("\"") + role + "\""));
+        EXPECT_FALSE(r.ok()) << "'" << role << "'";
+        EXPECT_TRUE(has_problem_at(r, "auth.anonymous_role")) << describe(r);
+    }
+    const LoadResult both = load_file(
+        R"({"auth":{"mode":"password","credentials_file":"/x","anonymous_role":"operator"}})");
+    ASSERT_FALSE(both.ok()) << "with a login nobody is anonymous";
+    EXPECT_TRUE(has_problem_at(both, "auth.anonymous_role")) << describe(both);
+}
+
+TEST(ConfigAuth, TheSessionLimitsAreAcceptedAtTheirEdgesAndRefusedJustBeyond) {
+    struct Edge {
+        const char* key;
+        std::uint64_t low;
+        std::uint64_t high;
+    };
+    for (const Edge& e : {Edge{"session_idle_s", 10, 86400}, Edge{"session_max_s", 60, 604800},
+                          Edge{"max_sessions", 1, 64}}) {
+        // The idle time may not exceed the whole lifetime, so each is moved with the other out of
+        // the way: the idle time up to a day with a week to live, the lifetime down to a minute
+        // with ten seconds of idleness.
+        const auto doc = [&](std::uint64_t value) {
+            json auth   = {{"session_idle_s", 10}, {"session_max_s", 604800}};
+            auth[e.key] = value;
+            return json{{"auth", auth}}.dump();
+        };
+        for (const std::uint64_t ok : {e.low, e.high}) {
+            EXPECT_TRUE(load_file(doc(ok)).ok()) << doc(ok) << describe(load_file(doc(ok)));
+        }
+        for (const std::uint64_t bad : {e.low - 1, e.high + 1}) {
+            EXPECT_FALSE(load_file(doc(bad)).ok()) << doc(bad);
+        }
+    }
+    const LoadResult longer = load_file(R"({"auth":{"session_idle_s":3600,"session_max_s":600}})");
+    ASSERT_FALSE(longer.ok()) << "an idle limit longer than the whole session never applies";
+    EXPECT_TRUE(has_problem_at(longer, "auth.session_idle_s")) << describe(longer);
+    EXPECT_TRUE(load_file(R"({"auth":{"session_idle_s":600,"session_max_s":600}})").ok());
+}
+
+TEST(ConfigAuth, AnAllowedOriginIsAnOriginAndNothingMore) {
+    for (const char* origin :
+         {"http://localhost", "https://hmi.example", "http://10.0.0.5:8080", "https://[::1]:8443",
+          "http://x:8080", "https://x:80", "http://x:443"}) {
+        EXPECT_TRUE(
+            load_file(with("auth", "allowed_origins", std::string("[\"") + origin + "\"]")).ok())
+            << origin;
+    }
+    for (const char* origin :
+         {"", "hmi.example", "ftp://x", "http://", "http://x/", "http://x/path", "http://x?q=1",
+          "http://x#f", "http://user@x", "http://x y", "HTTP://x", "null", "*", "http://x:99999",
+          "http://x:"}) {
+        const LoadResult r =
+            load_file(with("auth", "allowed_origins", std::string("[\"") + origin + "\"]"));
+        EXPECT_FALSE(r.ok()) << "'" << origin << "'";
+        EXPECT_TRUE(has_problem_at(r, "auth.allowed_origins[0]")) << describe(r);
+    }
+    std::string many = "[";
+    for (int i = 0; i < 17; ++i) {
+        many += std::string(i == 0 ? "" : ",") + "\"http://h" + std::to_string(i) + "\"";
+    }
+    EXPECT_FALSE(load_file(with("auth", "allowed_origins", many + "]")).ok()) << "17 origins";
 }
 
 TEST(ConfigRanges, TheSettingsAreChecked_AgainstEachOther) {

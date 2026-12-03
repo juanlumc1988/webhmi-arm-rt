@@ -33,6 +33,37 @@ with the port, the CPUs and the front end changed. A list (`cpu_affinity`) repla
 profile's list as a whole. `"$schema"` is accepted and ignored: it is how an editor is
 pointed at [the schema](webhmi-config.schema.json).
 
+## Who may ask (`auth`)
+
+Designed in [ADR-0008](../adr/0008-authentication-sessions-and-commands.md).
+
+* `mode: "none"` (every profile): nobody is asked. A request is anonymous and may do what
+  `anonymous_role` says: `viewer` reads, `operator` also sends commands (for a daemon behind a proxy that
+  does the authentication; by default nothing that changes anything is allowed). It needs a
+  loopback listener.
+* `mode: "password"`: a login with the users of `credentials_file`, which `webhmi-passwd` makes:
+
+  ```console
+  $ webhmi-passwd --user ana --role operator --calibrate 800 >> /etc/webhmi/users
+  $ chmod 600 /etc/webhmi/users
+  ```
+
+  The file is refused unless it belongs to the user the daemon runs as (or root) and is closed to
+  the group and others. It is read at start: a change needs a restart. `--calibrate` picks the iterations
+  of the password hash that take that many milliseconds on this machine (the default is 600 000, which
+  takes seconds on a small core); a login keeps a thread that long, and only one login is computed at a
+  time.
+* `session_idle_s` / `session_max_s`: a session ends after that long without use / since the login.
+  `max_sessions` bounds the table; when it is full, the one used least recently ends. Sessions are in
+  memory: a restart logs everybody out.
+* `cookie_secure` (true): the session cookie is sent over HTTPS only, which is what a browser speaks
+  to the proxy; set it to false only for a daemon reached over plain HTTP.
+* `allowed_origins`: besides the one the request's `Host` names, the origins that may send a request
+  that changes something or open the WebSocket (`https://hmi.example.net`). Written as a browser
+  sends it, because that is how it is compared: lower case, no path, and no port that is the
+  default of the scheme (`:80` for `http`, `:443` for `https`), which a browser leaves out. One
+  written otherwise could never match and is refused.
+
 ## What is refused
 
 The file is read as strict JSON and a mistake is an error, never a guess. The errors are
