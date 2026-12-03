@@ -100,8 +100,8 @@ std::string base64_encode(const std::uint8_t* data, std::size_t size, bool url_s
         out.push_back(alphabet[(v >> 18) & 63U]);
         out.push_back(alphabet[(v >> 12) & 63U]);
     } else if (size - i == 2) {
-        const std::uint32_t v =
-            (static_cast<std::uint32_t>(data[i]) << 16) | (static_cast<std::uint32_t>(data[i + 1]) << 8);
+        const std::uint32_t v = (static_cast<std::uint32_t>(data[i]) << 16) |
+                                (static_cast<std::uint32_t>(data[i + 1]) << 8);
         out.push_back(alphabet[(v >> 18) & 63U]);
         out.push_back(alphabet[(v >> 12) & 63U]);
         out.push_back(alphabet[(v >> 6) & 63U]);

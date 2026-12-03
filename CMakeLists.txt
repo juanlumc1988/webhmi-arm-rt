@@ -93,7 +93,9 @@ webhmi_configure(webhmi_http 17)
 # uses the HTTP library or the bridge.
 add_library(webhmi_security STATIC
     src/security/sha256.cpp
-    src/security/random.cpp)
+    src/security/random.cpp
+    src/security/password.cpp
+    src/security/credentials.cpp)
 add_library(webhmi::security ALIAS webhmi_security)
 target_include_directories(webhmi_security PUBLIC include)
 webhmi_configure(webhmi_security 17)
@@ -159,6 +161,18 @@ webhmi_configure(webhmi_rt_eval 17)
 add_executable(webhmi-rt-eval tools/rt_eval/main.cpp)
 target_link_libraries(webhmi-rt-eval PRIVATE webhmi::rt_eval)
 webhmi_configure(webhmi-rt-eval 17)
+
+# The tool that makes a user's line for the credentials file (docs/adr/0008). A library, so
+# that it is tested, and the command the operator runs.
+add_library(webhmi_passwd STATIC tools/passwd/passwd.cpp)
+add_library(webhmi::passwd ALIAS webhmi_passwd)
+target_include_directories(webhmi_passwd PUBLIC tools)
+target_link_libraries(webhmi_passwd PUBLIC webhmi::security)
+webhmi_configure(webhmi_passwd 17)
+
+add_executable(webhmi-passwd tools/passwd/main.cpp)
+target_link_libraries(webhmi-passwd PRIVATE webhmi::passwd)
+webhmi_configure(webhmi-passwd 17)
 
 # What the two transports considered for the RT<->web link cost the RT side
 # (docs/adr/0002). A tool, run by hand; the tests only smoke-test it.
