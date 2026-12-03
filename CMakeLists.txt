@@ -88,6 +88,16 @@ add_library(webhmi::http ALIAS webhmi_http)
 target_include_directories(webhmi_http PUBLIC include)
 webhmi_configure(webhmi_http 17)
 
+# What the login needs (docs/adr/0008): SHA-256, HMAC, PBKDF2, random bytes and the text
+# encodings of a token and a hash. In the tree, so that no TLS library comes in for it; nothing here
+# uses the HTTP library or the bridge.
+add_library(webhmi_security STATIC
+    src/security/sha256.cpp
+    src/security/random.cpp)
+add_library(webhmi::security ALIAS webhmi_security)
+target_include_directories(webhmi_security PUBLIC include)
+webhmi_configure(webhmi_security 17)
+
 # The telemetry of the web side (E4, docs/adr/0007): the pump that takes the RT side's events off the
 # ring and the messages the clients get. It sees the bridge reader as an interface and the
 # WebSocket layer as a sink, so nothing of the HTTP library is in it and it is built whatever
