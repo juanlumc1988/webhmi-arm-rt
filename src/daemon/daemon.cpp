@@ -111,7 +111,7 @@ std::shared_ptr<telemetry::Hub> make_hub(const config::Config& config,
     // step found travels in a header of a response that is never sent.
     constexpr int kLetThrough         = 101;
     constexpr const char* kSessionKey = "X-Admitted-Session";
-    const http::Handler admit         = chain.wrap([kSessionKey](const http::Request& request) {
+    const http::Handler admit         = chain.wrap([](const http::Request& request) {
         http::Response response;
         response.status = kLetThrough;
         response.set_header(kSessionKey, std::to_string(request.identity.session));
