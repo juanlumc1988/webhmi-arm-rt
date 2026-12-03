@@ -15,7 +15,8 @@ deploy/
 │   ├── webhmid-dedicated.service     cores to spare, real-time side isolated
 │   ├── webhmid-shared.service        real-time side present, resources medium (the default)
 │   ├── webhmid-minimal.service       a demanding real-time side, little CPU and RAM
-│   └── examples/cpu-affinity.conf    a drop-in: which CPUs the web side may use
+│   ├── examples/cpu-affinity.conf    a drop-in: which CPUs the web side may use
+│   └── examples/proxy-on-another-host.conf   a drop-in: the address of a proxy that is not on this machine
 └── etc/webhmi.json                   the configuration file the units read
 ```
 
@@ -164,22 +165,53 @@ with the real real-time load (roadmap E7). `RLIMIT_DATA` (`resources.memory_limi
 on address space, with the stacks of the threads, and is not the same as `MemoryMax=`, which is on
 the memory in use.
 
-The sandbox is `NoNewPrivileges`, no capabilities, a read-only system (`/dev/shm` stays writable:
-it is the bridge), no home, a private `/tmp`, no kernel tunables, modules or cgroups, only IP and
-Unix sockets, no real-time scheduling (`RestrictRealtime=`) and one syscall architecture. It is
-the starting set; the hardening of M6 (E6) completes it and tests it on a real systemd.
+### The sandbox
+
+Every unit runs the daemon with:
+
+* **no privileges**: not root (`User=webhmi`), `NoNewPrivileges`, an empty capability bounding set, no
+  SUID/SGID files created (`RestrictSUIDSGID`), no real-time scheduling (`RestrictRealtime`), no
+  namespaces (`RestrictNamespaces`), no memory that is writable and executable
+  (`MemoryDenyWriteExecute`) and one system-call architecture;
+* **a read-only system**: `ProtectSystem=strict`, no home, a private `/tmp`, no kernel tunables,
+  modules, logs or cgroups, no clock or hostname to change, `/proc` showing only the daemon's own
+  processes (`ProtectProc=invisible`, `ProcSubset=pid`; a systemd older than 247 ignores both with a
+  warning). Writable: `/dev/shm`, which is the bridge, and `/var/log/webhmi` (`LogsDirectory=`, mode
+  0750), which is where `audit.path` goes: set it to `/var/log/webhmi/audit.log`. Files it creates
+  are `0600` (`UMask=0077`);
+* **a system-call filter**: `SystemCallFilter=@system-service`, which refuses with `EPERM` (not a
+  signal: a library that tries a newer call falls back to an older one). It is not a guess: the
+  daemon was run under `strace -f` with the simulator, a login, the front end, an audit log and
+  telemetry, and every call it made is in the group (`systemd-analyze syscall-filter @system-service`
+  lists them). Whoever adds a call the group does not have, or runs the daemon on another C
+  library, repeats that run;
+* **a network that is the machine's own**: only `AF_INET`, `AF_INET6` and `AF_UNIX`, and
+  `IPAddressDeny=any` with `IPAddressAllow=localhost`, which is what a daemon behind a proxy on the
+  same machine needs. A proxy on another one is a drop-in that adds its address
+  (`examples/proxy-on-another-host.conf`);
+* **no device nodes** but the usual ones (`DevicePolicy=closed`). `PrivateDevices=` and
+  `PrivateUsers=` are left out: the first gives the service a `/dev` of its own, and the bridge is a
+  file of the shared `/dev/shm`; the second makes the owners of the files the daemon checks (the
+  users file) look like somebody else's.
+
+`systemd-analyze security --offline` scores each unit at **1.5** (0 is nothing exposed, 10 all of it;
+before E6.3 it was 4.6). What is left is what the daemon is for: the network of the host, the users it
+runs beside, and `localhost` as the one allowed address.
 
 ## What is checked, and what is not
 
 * **In CI, on every change:** `scripts/verify-units.sh` runs `systemd-analyze verify` on every unit,
-  with and without the drop-in, and fails on *any* output, because systemd only warns about an
+  with and without the drop-ins, scores it with `systemd-analyze security --offline` and fails above
+  2.0 (systemd 254 or later), and fails on *any* output of `verify`, because systemd only warns about an
   unknown directive or a value out of range and then exits 0 (a directive that is ignored is a limit
   that is not there). `tests/unit/test_deploy_units.cpp` keeps the units consistent with the
   profiles: the niceness is the profile's, the descriptors and tasks leave the room the daemon needs
   and not four times more, a smaller profile never gets more than a larger one, nothing offers a
-  real-time policy, a capability or root, and the configuration file is valid under every profile.
+  real-time policy, a capability or root, every directive of the sandbox is there, and the
+  configuration file is valid under every profile.
 * **Not checked here:** that the units *run* on a real systemd, on a board, with the real-time
-  side. `verify` was run with systemd 255, which is what CI has; `AllowedCPUs=` needs 244 or later
+  side: this environment has no systemd as init, so the filter was checked against the calls the daemon
+  makes (above), not by running the service under it. `verify` was run with systemd 255, which is what CI has; `AllowedCPUs=` needs 244 or later
   and the board's systemd has to be checked against that. The units need the unified cgroup
   hierarchy (v2): on the legacy one `MemoryMax=` and `CPUWeight=` do not apply. The behaviour with
   the kernel options below is for the hardware gate (E7.4).

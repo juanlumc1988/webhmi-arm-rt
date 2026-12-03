@@ -172,15 +172,17 @@ serialisation is also the global limit on how many passwords can be tried.
 * The three units get `SystemCallFilter=@system-service` with `SystemCallErrorNumber=EPERM` (a refused
   call fails; it does not kill the service), `RestrictNamespaces`, `ProtectClock`, `ProtectHostname`,
   `ProtectKernelLogs`, `ProtectProc=invisible`, `ProcSubset=pid`, `MemoryDenyWriteExecute`,
-  `RestrictSUIDSGID`, `UMask=0077`, `PrivateDevices` (if `/dev/shm` stays), `LogsDirectory` and
-  `IPAddressDeny=any` with `IPAddressAllow=localhost`, because the default is the loopback (an example
-  drop-in lifts it for a daemon behind a LAN address). The filter is checked against **what the daemon
-  actually calls**: the syscalls of a run of the daemon, the simulator and the end-to-end test, under
-  `strace`, must all be in `systemd-analyze syscall-filter @system-service`. A test runs
-  `systemd-analyze security --offline` on each unit with a threshold set where they end up, and
-  `test_deploy_units` pins the directives. Starting the units under a real `systemd` is **not** done: the
-  environment this is built in has none, and a CI job nobody can run beforehand is what fails first. It is in
-  `hardware-validation.md`.
+  `RestrictSUIDSGID`, `UMask=0077`, `DevicePolicy=closed`, `LogsDirectory` and `IPAddressDeny=any` with
+  `IPAddressAllow=localhost`, because the default is the loopback (a drop-in adds the address of a proxy
+  on another host). `PrivateDevices` and `PrivateUsers` are **not** set: the first gives the service a
+  `/dev` of its own and the bridge is a file of the shared `/dev/shm`; the second changes who owns the
+  files the daemon checks. The filter is checked against **what the daemon actually calls**: the syscalls
+  of a run of the daemon with the simulator, a login, the front end, a WebSocket and an audit log, under
+  `strace -f`, are all in `systemd-analyze syscall-filter @system-service` (46 calls). The CI step
+  `scripts/verify-units.sh` runs `systemd-analyze security --offline` on each unit with a threshold of 2.0
+  (they score 1.5; before this, 4.6), and `test_deploy_units` pins the directives. Starting the units under
+  a real `systemd` is **not** done: the environment this is built in has none, and a CI job nobody can run
+  beforehand is what fails first. It is for the hardware gate (E7.4).
 * **Fuzz targets** (libFuzzer, ASan and UBSan) for: the query and percent decoding, the router, the
   configuration, the client's WebSocket messages and UTF-8, the cookie, `Origin`, `Host` and
   `X-Forwarded-For` parsers, the credentials file and the hash string, the bodies of login and

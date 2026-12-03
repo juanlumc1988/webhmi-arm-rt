@@ -8,8 +8,14 @@
 #
 #   scripts/verify-units.sh
 #
+# It also scores each unit with `systemd-analyze security --offline` (systemd 254 or later; with an
+# older one that step is skipped and says so) and fails when the exposure is above a threshold: a
+# hardening directive taken out, or one that is ignored, shows up as a number going up.
+#
 # Environment:
-#   SYSTEMD_ANALYZE   the executable (default systemd-analyze)
+#   SYSTEMD_ANALYZE      the executable (default systemd-analyze)
+#   SECURITY_THRESHOLD   the exposure that may not be exceeded, 0-100 as `--threshold` takes it
+#                        (default 20, which is 2.0 in what the tool prints; the units score 1.5)
 #
 # Why a script and not the command: `systemd-analyze verify` reports an unknown directive or a
 # value out of range ("Nice priority out of range, ignoring") as a warning and exits 0, and
@@ -24,6 +30,14 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 analyze=${SYSTEMD_ANALYZE:-systemd-analyze}
 command -v "$analyze" >/dev/null || { echo "verify-units: '$analyze' not found" >&2; exit 2; }
+
+threshold=${SECURITY_THRESHOLD:-20}
+can_score=0
+if "$analyze" security --help 2>&1 | grep -q -- '--offline'; then
+    can_score=1
+else
+    echo "verify-units: this systemd-analyze cannot score a unit offline: the exposure is not checked"
+fi
 
 units=(deploy/systemd/*.service)
 [ -e "${units[0]}" ] || { echo "verify-units: no unit in deploy/systemd" >&2; exit 2; }
@@ -72,6 +86,18 @@ for unit in "${units[@]}"; do
         failed=1
     else
         echo "verify-units: $name: ok"
+    fi
+    if [ "$can_score" -eq 1 ]; then
+        output=$("$analyze" security --offline=true --threshold="$threshold" "$unit" 2>&1) \
+            && status=0 || status=$?
+        level=$(printf '%s\n' "$output" | grep 'Overall exposure level' | sed 's/.*: //')
+        if [ "$status" -ne 0 ]; then
+            echo "verify-units: $name: exposure above $threshold/100: ${level:-no level reported}" >&2
+            printf '%s\n' "$output" | grep '^✗' | sed 's/^/    /' >&2 || true
+            failed=1
+        else
+            echo "verify-units: $name: exposure ${level:-?}"
+        fi
     fi
 done
 exit "$failed"
