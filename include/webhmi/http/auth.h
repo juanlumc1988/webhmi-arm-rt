@@ -32,7 +32,8 @@ struct AuthResult {
     // For 401: the value of the WWW-Authenticate header, which says how to
     // authenticate. Empty sends none.
     std::string challenge;
-    // For kAllow: who it is. The step puts it in the request that goes on.
+    // For kAllow: who it is. The step puts it in the request that goes on. For kForbidden: who
+    // was refused, if it is known (it is only written into the record of the request).
     Identity identity;
 
     static AuthResult allow(Identity who = Identity()) {
@@ -46,9 +47,12 @@ struct AuthResult {
         r.challenge = std::move(challenge);
         return r;
     }
-    static AuthResult forbidden() {
+    // `who` is who was refused, if it is known (a session of the wrong role): the answer does
+    // not say it, and the record of the requests does.
+    static AuthResult forbidden(Identity who = Identity()) {
         AuthResult r;
-        r.outcome = Outcome::kForbidden;
+        r.outcome  = Outcome::kForbidden;
+        r.identity = std::move(who);
         return r;
     }
 };

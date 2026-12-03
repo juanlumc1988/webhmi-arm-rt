@@ -42,6 +42,11 @@ Middleware authenticate(IAuthenticator* authenticator) {
             return r;
         }
         case AuthResult::Outcome::kForbidden:
+            // Who was refused is not in the answer, but it is in the record of the request.
+            if (request.note) {
+                request.note->user    = result.identity.user;
+                request.note->session = result.identity.session;
+            }
             return Response::error(403, "forbidden", "this is not allowed");
         }
         return Response::error(500, "internal_error", "the request could not be processed");

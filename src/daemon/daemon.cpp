@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "webhmi/api/auth_routes.h"
+#include "webhmi/api/command_routes.h"
 #include "webhmi/api/routes.h"
 #include "webhmi/api/shm_bridge_reader.h"
 #include "webhmi/audit/audit_log.h"
@@ -274,6 +275,15 @@ bool Daemon::start(const config::Config& config, std::string* error) {
         if (!audit_log->start(&reason)) {
             return fail(reason);
         }
+    }
+
+    // The one way a page sends a command to the RT side (docs/adr/0008, section 8). The access
+    // table says who may: without a session of the operator role it does not get here.
+    api::CommandRoutesConfig command_routes;
+    command_routes.stale_after_ms = config.bridge.stale_after_ms;
+    if (!api::register_command_routes(&router, reader.get(), reader.get(), command_routes,
+                                      audit_log.get())) {
+        return fail("the command route could not be registered");
     }
 
     reader_        = std::move(reader);

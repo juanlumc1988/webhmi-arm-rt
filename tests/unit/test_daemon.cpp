@@ -753,6 +753,170 @@ TEST(Daemon, TheRecordSaysWhoLoggedInWhoWasRefusedAndNeverWhatTheyTyped) {
     EXPECT_EQ(daemon.audit_counters().dropped, 0U);
 }
 
+// ---- the command endpoint, through the whole chain and into a live RT side --------------------
+
+namespace {
+
+// A region with the simulator running on it, as the RT process would be, for as long as it lives.
+class LiveRt {
+public:
+    explicit LiveRt(const std::string& region_name) {
+        EXPECT_TRUE(webhmi::bridge::SharedRegion::create(region_name.c_str(),
+                                                         webhmi::bridge::CreateOptions(), &region_)
+                        .ok());
+        webhmi::rt_sim::Config sim_config;
+        sim_config.period_us = 1000;
+        simulator_           = std::make_unique<webhmi::rt_sim::RtSimulator>(&region_, sim_config);
+        thread_              = std::thread([this] { simulator_->run(stop_, 0); });
+    }
+    ~LiveRt() {
+        stop_.store(true);
+        thread_.join();
+    }
+    LiveRt(const LiveRt&)            = delete;
+    LiveRt& operator=(const LiveRt&) = delete;
+
+private:
+    webhmi::bridge::SharedRegion region_;
+    std::unique_ptr<webhmi::rt_sim::RtSimulator> simulator_;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+};
+
+// The status of the daemon once `field` of it reaches `value`, or the last one that was seen.
+json status_when(std::uint16_t port, const std::string& cookie, const char* field, int value) {
+    json status;
+    for (int i = 0; i < 200; ++i) {
+        status = json::parse(http_exchange(port, "GET", "/api/v1/status", cookie).body);
+        if (status.contains("status") && status["status"].is_object() &&
+            status["status"].value(field, -1) == value) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return status;
+}
+
+}  // namespace
+
+TEST(Daemon, AnOperatorCommandReachesTheRtSideAndIsInTheRecordAndAViewerOrNobodyIsRefused) {
+    const TempTree tree;
+    config::Config options        = local_config();
+    options.auth.mode             = "password";
+    options.auth.credentials_file = write_credentials(tree);
+    options.audit.path            = (tree.site() / "audit.log").string();
+    Daemon daemon;
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    const std::uint16_t port  = daemon.port();
+    const std::string command = R"({"type":"set_mode","argument":2})";
+
+    // Nobody: refused by the login, whatever there is on the other side.
+    EXPECT_EQ(http_exchange(port, "POST", "/api/v1/commands", kJson, command).status, 401);
+
+    const auto bob = http_exchange(port, "POST", "/api/v1/auth/login", kJson,
+                                   login_body("bob", "bob-password-1"));
+    ASSERT_EQ(bob.status, 200) << bob.raw;
+    const std::string viewer = cookie_header(bob);
+    // A viewer reads: refused by the role, and not a command that was refused by the contract.
+    const auto forbidden = http_exchange(port, "POST", "/api/v1/commands", viewer + kJson, command);
+    EXPECT_EQ(forbidden.status, 403) << forbidden.raw;
+
+    const auto ana = http_exchange(port, "POST", "/api/v1/auth/login", kJson,
+                                   login_body("ana", "ana-password-1"));
+    ASSERT_EQ(ana.status, 200) << ana.raw;
+    const std::string operator_cookie = cookie_header(ana);
+
+    // An operator, and no RT side yet: nothing is queued for a process that is not there.
+    const auto none =
+        http_exchange(port, "POST", "/api/v1/commands", operator_cookie + kJson, command);
+    EXPECT_EQ(none.status, 503) << none.raw;
+    EXPECT_EQ(json::parse(none.body).at("error").at("code"), "rt_unavailable");
+
+    {
+        const LiveRt rt(options.bridge.region);
+        // Wait for a status the daemon sees as current.
+        const json before = status_when(port, operator_cookie, "cycle_count", -2);
+        (void)before;
+        for (int i = 0; i < 200; ++i) {
+            const json s =
+                json::parse(http_exchange(port, "GET", "/api/v1/status", operator_cookie).body);
+            if (s["rt"]["state"] == "ok") {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        const auto sent =
+            http_exchange(port, "POST", "/api/v1/commands", operator_cookie + kJson, command);
+        ASSERT_EQ(sent.status, 202) << sent.raw;
+        EXPECT_EQ(json::parse(sent.body).at("id"), 1);
+        const json after = status_when(port, operator_cookie, "mode", 2);
+        EXPECT_EQ(after["status"]["mode"], 2) << after.dump();
+        EXPECT_GE(after["status"]["commands_applied"].get<int>(), 1) << after.dump();
+
+        // What the contract does not accept is refused here, with the reason.
+        const auto bad = http_exchange(port, "POST", "/api/v1/commands", operator_cookie + kJson,
+                                       R"({"type":"set_mode","argument":99})");
+        EXPECT_EQ(bad.status, 400) << bad.raw;
+    }
+    daemon.stop();
+
+    const auto lines = audit_lines(tree.site() / "audit.log");
+    std::vector<json> commands;
+    std::vector<json> posts;
+    for (const json& line : lines) {
+        if (line.at("type") == "command") {
+            commands.push_back(line);
+        } else if (line.at("path") == "/api/v1/commands") {
+            posts.push_back(line);
+        }
+    }
+    // The three that reached the route: no RT side, queued, refused by the contract.
+    ASSERT_EQ(commands.size(), 3U);
+    EXPECT_EQ(commands[0].at("result"), "rt_unavailable");
+    EXPECT_EQ(commands[1].at("result"), "queued");
+    EXPECT_EQ(commands[1].at("user"), "ana");
+    EXPECT_EQ(commands[1].at("cmd"), "set_mode");
+    EXPECT_EQ(commands[1].at("arg"), 2);
+    EXPECT_EQ(commands[1].at("id"), 1);
+    EXPECT_EQ(commands[1].at("addr"), "127.0.0.1");
+    EXPECT_EQ(commands[2].at("result"), "invalid");
+    // And the requests, with the ones that never got there.
+    ASSERT_EQ(posts.size(), 5U);
+    EXPECT_EQ(posts[0].at("status"), 401);
+    EXPECT_EQ(posts[0].at("user"), "");
+    EXPECT_EQ(posts[1].at("status"), 403);
+    EXPECT_EQ(posts[1].at("user"), "bob") << "the refusal of a role says whose it was";
+    EXPECT_EQ(posts[3].at("status"), 202);
+    EXPECT_EQ(posts[3].at("user"), "ana");
+}
+
+TEST(Daemon, WithoutAuthenticationTheCommandEndpointIsOpenToTheLoopbackOnly) {
+    // auth.mode none is only allowed on a loopback address (the existing rule); here the point is
+    // that the command route is registered and works the same in that mode.
+    config::Config options = local_config();
+    Daemon daemon;
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    const LiveRt rt(options.bridge.region);
+    for (int i = 0; i < 200; ++i) {
+        const json s = json::parse(http_exchange(daemon.port(), "GET", "/api/v1/status").body);
+        if (s["rt"]["state"] == "ok") {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const auto sent = http_exchange(daemon.port(), "POST", "/api/v1/commands", kJson,
+                                    R"({"type":"reset_counters"})");
+    EXPECT_EQ(sent.status, 202) << sent.raw;
+    // A body that is not JSON is the guard's 415 and does not get to the route.
+    EXPECT_EQ(http_exchange(daemon.port(), "POST", "/api/v1/commands",
+                            "Content-Type: text/plain\r\n", R"({"type":"nop"})")
+                  .status,
+              415);
+}
+
 TEST(Daemon, WithAllEveryRequestIsInTheRecordAndTheRefusalsOfTheGuardToo) {
     const TempTree tree;
     config::Config options = audited_config(tree);

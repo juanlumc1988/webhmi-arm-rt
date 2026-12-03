@@ -7,7 +7,7 @@
 //   {"seq":12,"ts":"2026-12-03T10:15:00.123Z","type":"request","addr":"10.0.0.7","method":"POST",
 //    "path":"/api/v1/auth/login","status":200,"user":"ana","us":41200}
 //   {"seq":13,"ts":"...","type":"command","user":"ana","addr":"10.0.0.7","id":5,
-//    "cmd":"set_mode","arg":2,"result":"sent"}
+//    "cmd":"set_mode","arg":2,"result":"queued"}
 //   {"seq":14,"ts":"...","type":"gap","dropped":17}
 //
 // It never makes a thread that serves a request wait. `record()` takes a short mutex, adds to a
@@ -118,10 +118,23 @@ struct CommandAudit {
     std::uint32_t id = 0;
     std::string type;  // "set_mode" ...
     std::int64_t argument = 0;
-    std::string result;  // "sent", "queue_full", "rt_unavailable" ...
+    std::string result;  // "queued", "queue_full", "rt_unavailable", "invalid"
 };
 
-class AuditLog final : public http::IAuditSink {
+// Where the one place that sends commands says what it did (the endpoint of the API; the log
+// below is the one that writes them down).
+class ICommandSink {
+public:
+    ICommandSink()                               = default;
+    ICommandSink(const ICommandSink&)            = delete;
+    ICommandSink& operator=(const ICommandSink&) = delete;
+    virtual ~ICommandSink()                      = default;
+
+    // Quick, and from several threads at once, like IAuditSink::record().
+    virtual void record_command(const CommandAudit& command) = 0;
+};
+
+class AuditLog final : public http::IAuditSink, public ICommandSink {
 public:
     using WallClock = std::function<std::int64_t()>;  // milliseconds since the Unix epoch
 
@@ -138,7 +151,7 @@ public:
     void record(const http::AuditEvent& event) override;
 
     // A command is always recorded, whatever `requests` says.
-    void record_command(const CommandAudit& command);
+    void record_command(const CommandAudit& command) override;
 
     AuditCounters counters() const;
 

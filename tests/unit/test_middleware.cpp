@@ -661,6 +661,27 @@ TEST_F(FullChain, TheRecordOfARefusalNamesNobody) {
     EXPECT_EQ(sink_.events()[0].session, 0U);
 }
 
+TEST_F(FullChain, TheRecordOfARefusalOfTheRoleSaysWhoWasRefused) {
+    // Someone with a session who asks for what the role does not allow: the answer is a 403 that
+    // says nothing about them, and the record says who it was.
+    Identity bob;
+    bob.user    = "bob";
+    bob.role    = webhmi::security::Role::kViewer;
+    bob.session = 7;
+    ScriptedAuthenticator refuses(AuthResult::forbidden(bob));
+    MiddlewareChain chain;
+    chain.use(audit_requests(&sink_));
+    chain.use(authenticate(&refuses));
+    const Handler handler = chain.wrap([this](const Request& r) { return router_.dispatch(r); });
+    const Response r      = handler(get("/api/ping"));
+    EXPECT_EQ(r.status, 403);
+    EXPECT_EQ(r.body.find("bob"), std::string::npos) << "the answer does not name anyone";
+    ASSERT_EQ(sink_.events().size(), 1U);
+    EXPECT_EQ(sink_.events()[0].status, 403);
+    EXPECT_EQ(sink_.events()[0].user, "bob");
+    EXPECT_EQ(sink_.events()[0].session, 7U);
+}
+
 TEST_F(FullChain, AnAuthenticatorThatFailsIsRecordedAs500) {
     auth_.set_throws(true);
     EXPECT_EQ(handler_(get("/api/ping")).status, 500);

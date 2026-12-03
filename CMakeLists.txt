@@ -207,11 +207,12 @@ if(WEBHMI_BUILD_SERVER)
     # included only from the sources, not from the public headers.
     add_library(webhmi_api STATIC
         src/api/auth_routes.cpp
+        src/api/command_routes.cpp
         src/api/routes.cpp
         src/api/shm_bridge_reader.cpp)
     add_library(webhmi::api ALIAS webhmi_api)
     target_link_libraries(webhmi_api
-        PUBLIC  webhmi::http webhmi::bridge
+        PUBLIC  webhmi::http webhmi::bridge webhmi::audit
         PRIVATE webhmi::core nlohmann_json::nlohmann_json)
     webhmi_configure(webhmi_api 17)
 

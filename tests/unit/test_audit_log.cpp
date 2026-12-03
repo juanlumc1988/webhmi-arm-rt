@@ -362,6 +362,13 @@ TEST(AuditLog, WhatTheDiskRefusedIsReportedByTheNextLineThatIsWritten) {
     ASSERT_TRUE(log.start(nullptr));
     log.record(request(http::Method::kPost, "/lost", 200));
     ASSERT_TRUE(out.wait_failed(1));
+    // `wait_failed` returns from inside the write that failed: the log has not yet counted it, and
+    // a stop that comes before it has makes the writer leave with what is queued (it does not wait
+    // for a disk that failed). The next event is only sent once the failure is on the books.
+    for (int i = 0; i < 5000 && log.counters().write_failures == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_EQ(log.counters().write_failures, 1U);
     log.record(request(http::Method::kPost, "/kept", 200));
     log.stop();
 

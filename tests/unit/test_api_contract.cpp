@@ -47,6 +47,7 @@
 #include "http_test_util.h"
 #include "webhmi/api/auth_routes.h"
 #include "webhmi/api/bridge_reader.h"
+#include "webhmi/api/command_routes.h"
 #include "webhmi/api/fake_bridge.h"
 #include "webhmi/api/routes.h"
 #include "webhmi/bridge/contract.h"
@@ -173,13 +174,15 @@ protected:
             FAIL() << "cannot load docs/api/openapi.json: " << e.what();
         }
         ASSERT_TRUE(register_routes(&router_, &bridge_, ApiConfig()));
+        ASSERT_TRUE(
+            register_command_routes(&router_, &bridge_, &bridge_, CommandRoutesConfig(), nullptr));
 
         // The routes of mode `password`, the ones that exist all together, with a verifier that
         // knows one password: how a password is checked is not what is held to the document here.
         webhmi::security::Credentials users;
         std::string why;
-        ASSERT_TRUE(webhmi::security::Credentials::parse("ana:" + fake_hash() + ":operator\n",
-                                                         &users, &why))
+        ASSERT_TRUE(webhmi::security::Credentials::parse(
+            "ana:" + fake_hash() + ":operator\nbob:" + fake_hash() + ":viewer\n", &users, &why))
             << why;
         webhmi::security::SessionConfig sc;
         sc.max_sessions = 8;
@@ -463,7 +466,8 @@ TEST_F(ApiContract, EveryDocumentedResponseIsOneTheseTestsExercise) {
         {"GET /api/v1/auth/session", read},
         {"POST /api/v1/auth/logout", read},
         {"POST /api/v1/auth/login",
-         {"200", "400", "401", "403", "405", "413", "415", "429", "500", "503"}}};
+         {"200", "400", "401", "403", "405", "413", "415", "429", "500", "503"}},
+        {"POST /api/v1/commands", {"202", "400", "401", "403", "405", "413", "415", "500", "503"}}};
     std::set<std::string> seen;
     for (const Operation& op : operations()) {
         std::set<std::string> codes;
@@ -503,8 +507,9 @@ TEST_F(ApiContract, TheEndpointsServedAreTheEndpointsDocumented) {
 TEST_F(ApiContract, EveryOperationAnswersAsDocumentedInEveryStateOfTheRtSide) {
     for (const Operation& op : operations()) {
         if (op.method != "GET") {
-            // A request with a body, a cookie and a client address: the tests of the session.
-            if (op.path.rfind("/api/v1/auth/", 0) != 0) {
+            // A request with a body, a cookie and a client address: the tests of the session and of
+            // the commands.
+            if (op.path.rfind("/api/v1/auth/", 0) != 0 && op.path != "/api/v1/commands") {
                 ADD_FAILURE() << op.method << " " << op.path
                               << " is documented, and this test only knows how to call GET: extend "
                                  "it";
@@ -801,6 +806,92 @@ TEST_F(ApiContract, AnOtherHostOrSiteOrTypeOfBodyIsRefusedAsDocumented) {
                         {{"Content-Type", "application/json"}}, body)
                   .status,
               200);
+}
+
+// ---- the commands ----------------------------------------------------------
+
+TEST_F(ApiContract, ACommandAnswersAsDocumentedInEveryWayItCanEnd) {
+    const Operation op = operation("POST", "/api/v1/commands");
+    const Response in  = login("ana", kPassword);
+    ASSERT_EQ(in.status, 200);
+    const std::string cookie                                         = cookie_of(in);
+    const std::vector<std::pair<std::string, std::string>> json_body = {
+        {"Content-Type", "application/json"}};
+    const auto send_command = [&](const std::string& body) {
+        return via_chain(Method::kPost, op.path, cookie, "localhost:8080", json_body, body);
+    };
+    const auto check = [&](const Response& r, int status, const char* what) {
+        EXPECT_EQ(r.status, status) << what << ": " << r.body;
+        const auto problems = conformance(r, documented(op, status));
+        EXPECT_TRUE(problems.empty()) << what << joined(problems) << "\nbody: " << r.body;
+    };
+
+    bridge_.set(live(2000000));
+    const Response queued = send_command(R"({"type":"set_mode","argument":2})");
+    check(queued, 202, "queued");
+    EXPECT_EQ(Json::parse(queued.body)["id"], 1);
+    ASSERT_EQ(bridge_.sent_commands().size(), 1U);
+    EXPECT_EQ(bridge_.sent_commands()[0].argument, 2);
+
+    const Response invalid = send_command(R"({"type":"set_mode","argument":4})");
+    check(invalid, 400, "refused by the contract");
+    EXPECT_EQ(Json::parse(invalid.body)["error"]["code"], "invalid_command");
+    check(send_command("not json"), 400, "not JSON");
+
+    check(send_command(std::string(300, ' ') + R"({"type":"nop"})"), 413, "too big");
+
+    bridge_.set_command_outcome(CommandOutcome::kQueueFull);
+    const Response full = send_command(R"({"type":"nop"})");
+    check(full, 503, "queue full");
+    EXPECT_EQ(Json::parse(full.body)["error"]["code"], "queue_full");
+    EXPECT_EQ(header_of(full, "Retry-After"), "1");
+    bridge_.set_command_outcome(CommandOutcome::kQueued);
+
+    bridge_.set(BridgeSnapshot());
+    const Response gone = send_command(R"({"type":"nop"})");
+    check(gone, 503, "no RT side");
+    EXPECT_EQ(Json::parse(gone.body)["error"]["code"], "rt_unavailable");
+    EXPECT_EQ(header_of(gone, "Retry-After"), "1");
+
+    const Response text = via_chain(Method::kPost, op.path, cookie, "localhost:8080",
+                                    {{"Content-Type", "text/plain"}}, R"({"type":"nop"})");
+    check(text, 415, "not JSON by type");
+
+    const Response viewer_in = login("bob", kPassword);
+    ASSERT_EQ(viewer_in.status, 200);
+    const Response refused = via_chain(Method::kPost, op.path, cookie_of(viewer_in),
+                                       "localhost:8080", json_body, R"({"type":"nop"})");
+    check(refused, 403, "a viewer");
+    EXPECT_EQ(Json::parse(refused.body)["error"]["code"], "forbidden");
+    EXPECT_EQ(bridge_.sent_commands().size(), 1U) << "what was refused was not sent";
+}
+
+TEST_F(ApiContract, TheCommandRequestSchemaIsWhatTheServerTakes) {
+    const Json schema = deref(Json{{"$ref", "#/components/schemas/CommandRequest"}});
+    const Json media =
+        operation("POST", "/api/v1/commands").spec["requestBody"]["content"]["application/json"];
+    EXPECT_EQ(media["schema"]["$ref"], "#/components/schemas/CommandRequest");
+
+    bridge_.set(live(2000000));
+    // What the schema takes is queued ...
+    for (const char* body :
+         {R"({"type":"nop"})", R"({"type":"nop","argument":0})", R"({"type":"reset_counters"})",
+          R"({"type":"reset_counters","argument":0})", R"({"type":"set_mode"})",
+          R"({"type":"set_mode","argument":0})", R"({"type":"set_mode","argument":3})",
+          R"({"argument":2,"type":"set_mode"})"}) {
+        EXPECT_TRUE(validator().validate(schema, Json::parse(body)).empty()) << body;
+        EXPECT_EQ(post("/api/v1/commands", body).status, 202) << body;
+    }
+    // ... and what it does not take is not.
+    for (const char* body :
+         {R"({"type":"nop","argument":1})", R"({"type":"reset_counters","argument":3})",
+          R"({"type":"set_mode","argument":4})", R"({"type":"set_mode","argument":-1})",
+          R"({"type":"set_mode","argument":1.0})", R"({"type":"set_mode","argument":"1"})",
+          R"({"type":"reboot"})", R"({"type":"nop","extra":1})", R"({"argument":1})", R"({})",
+          R"([])", R"("nop")", R"(null)", R"({"type":null})"}) {
+        EXPECT_FALSE(validator().validate(schema, Json::parse(body)).empty()) << body;
+        EXPECT_EQ(post("/api/v1/commands", body).status, 400) << body;
+    }
 }
 
 TEST_F(ApiContract, TheDocumentSaysWhichOperationsNeedASessionAndTheServerAgrees) {

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/contract.h"
 
 namespace webhmi {
@@ -63,6 +64,34 @@ public:
     // consumer, and so there is to be one caller of this in the process: the telemetry pump. Never
     // blocks on the RT side, and does nothing to look for it again (read() does).
     virtual std::size_t drain_telemetry(bridge::TelemetryEvent* out, std::size_t max) = 0;
+};
+
+// What came of an attempt to send a command to the RT side.
+enum class CommandOutcome {
+    kQueued,
+    kInvalid,        // validate_command() refused it; nothing was queued
+    kQueueFull,      // the RT side is not taking commands as fast as they come; nothing was queued
+    kRtUnavailable,  // there is no region to queue into; nothing was queued
+};
+
+struct CommandReceipt {
+    CommandOutcome outcome = CommandOutcome::kRtUnavailable;
+    std::uint32_t id       = 0;  // the id the command was given; 0 if there was no attempt
+};
+
+// The web side's end of the command ring, next to the reader (docs/adr/0008, section 8). The
+// handlers use this and nothing else of the ring, so that they are tested against a fake.
+class IBridgeCommander {
+public:
+    IBridgeCommander()                                   = default;
+    IBridgeCommander(const IBridgeCommander&)            = delete;
+    IBridgeCommander& operator=(const IBridgeCommander&) = delete;
+    virtual ~IBridgeCommander()                          = default;
+
+    // Queues a command. Called from several threads at once: the ring has one producer, and
+    // the implementation sees to it that it is used by one at a time. Never blocks on the RT
+    // side, which never waits for the web side.
+    virtual CommandReceipt send(bridge::CommandType type, std::int64_t argument) = 0;
 };
 
 }  // namespace api

@@ -271,6 +271,20 @@ TEST_F(PasswordChain, AViewerReadsAndIsRefusedWhatChangesSomething) {
     EXPECT_EQ(send(Method::kPost, "/api/v1/commands", "", "{}").status, 401) << "no session at all";
 }
 
+TEST_F(PasswordChain, AViewerThatIsRefusedIsNamedForTheRecordButNotInTheAnswer) {
+    const std::string cookie = log_in("bob", "bob-password");  // "webhmi_session=<token>"
+    ASSERT_FALSE(cookie.empty());
+    Request request;
+    request.method = Method::kPost;
+    request.path   = "/api/v1/commands";
+    request.headers.push_back({"Cookie", cookie});
+    const http::AuthResult result = authenticator_->check(request);
+    EXPECT_EQ(result.outcome, http::AuthResult::Outcome::kForbidden);
+    EXPECT_EQ(result.identity.user, "bob");
+    EXPECT_EQ(result.identity.role, Role::kViewer);
+    EXPECT_NE(result.identity.session, 0U);
+}
+
 TEST_F(PasswordChain, ABadLoginIs401WithoutSayingWhichPartWasWrong) {
     const Response wrong =
         send(Method::kPost, "/api/v1/auth/login", "", R"({"user":"ana","password":"nope"})");

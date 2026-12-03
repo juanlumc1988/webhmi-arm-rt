@@ -154,6 +154,47 @@
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
+    },
+    "/api/v1/commands": {
+      "post": {
+        "operationId": "sendCommand",
+        "summary": "Send a command to the real-time side",
+        "description": "Needs the role `operator`. The command is put on the ring of commands of the bridge and the answer says its `id`; whether the RT side carried it out is read from `commands_applied` and `commands_rejected` of the status. Every command is written to the audit log, whatever became of it. A command is not queued for an RT side that is not running (503 `rt_unavailable`): it would be carried out whenever it came back.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandRequest" } } }
+        },
+        "responses": {
+          "202": {
+            "description": "The command is queued. That is all it says.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CommandAccepted" } } }
+          },
+          "400": {
+            "description": "The body is not `{\"type\": ..., \"argument\": ...}`, or it is not a command the contract of the bridge accepts (code `invalid_command`; the message says why).",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "413": {
+            "description": "The body is larger than a command can be.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/NoStore" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "500": { "$ref": "#/components/responses/InternalError" },
+          "503": {
+            "description": "Nothing was queued. Code `queue_full`: the RT side is not taking commands as fast as they come, try again after `Retry-After` seconds. Code `rt_unavailable`: there is no RT side, or it has not published lately.",
+            "headers": {
+              "Cache-Control": { "$ref": "#/components/headers/NoStore" },
+              "Retry-After": { "$ref": "#/components/headers/RetryAfter" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
     }
   },
   "security": [{ "cookieAuth": [] }],
@@ -199,7 +240,7 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Forbidden": {
-        "description": "The request is not one this server answers, whoever sends it: its `Host` is not one of `server.allowed_hosts` (code `host_not_allowed`), or a request that changes something, or asks for a WebSocket, comes with the `Origin` of another site (code `origin_not_allowed`).",
+        "description": "The request is not one this server answers, whoever sends it: its `Host` is not one of `server.allowed_hosts` (code `host_not_allowed`), or a request that changes something, or asks for a WebSocket, comes with the `Origin` of another site (code `origin_not_allowed`). Or the session is of a role that may not do this (code `forbidden`): a `viewer` reads, an `operator` also sends commands.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "UnsupportedMediaType": {
@@ -252,6 +293,42 @@
         "properties": {
           "user": { "type": "string" },
           "password": { "type": "string" }
+        }
+      },
+      "CommandRequest": {
+        "description": "A name and a number, and at most 256 bytes in all. `nop` and `reset_counters` take no argument (none, or 0); `set_mode` takes a mode from 0 to 3, and none is mode 0.",
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["type"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "type": "string", "enum": ["nop", "reset_counters"] },
+              "argument": { "type": "integer", "enum": [0] }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["type"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "type": "string", "enum": ["set_mode"] },
+              "argument": { "type": "integer", "minimum": 0, "maximum": 3 }
+            }
+          }
+        ]
+      },
+      "CommandAccepted": {
+        "type": "object",
+        "required": ["id"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295,
+            "description": "The id the command has in the audit log and on the ring. Ids go up from 1 each time the daemon starts, and a command that was refused takes one too."
+          }
         }
       },
       "LoggedOut": {

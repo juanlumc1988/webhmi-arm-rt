@@ -17,7 +17,7 @@ set(WEBHMI_FUZZ_TARGETS decode router config ws_message headers credentials)
 set(WEBHMI_FUZZ_COMMON_LIBS webhmi::core webhmi::http webhmi::security webhmi::config
     webhmi::telemetry nlohmann_json::nlohmann_json)
 if(WEBHMI_BUILD_SERVER)
-    list(APPEND WEBHMI_FUZZ_TARGETS login chain)
+    list(APPEND WEBHMI_FUZZ_TARGETS login chain command)
     list(APPEND WEBHMI_FUZZ_COMMON_LIBS webhmi::api)
 endif()
 

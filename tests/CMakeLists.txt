@@ -88,6 +88,7 @@ target_compile_definitions(webhmi_unit_tests PRIVATE
 # the emulator in a cross build (joined with '|' so that it can be one string in the source).
 if(WEBHMI_BUILD_SERVER)
     target_sources(webhmi_unit_tests PRIVATE
+        unit/test_api_commands.cpp
         unit/test_api_contract.cpp
         unit/test_api_end_to_end.cpp
         unit/test_api_routes.cpp

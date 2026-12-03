@@ -71,14 +71,14 @@ AuthResult PasswordAuthenticator::check(const Request& request) {
     if (!token || !sessions_->validate(*token, &session)) {
         return AuthResult::unauthorized();
     }
-    if (!security::allows(session.role, access.need)) {
-        return AuthResult::forbidden();
-    }
     Identity who;
     who.authenticated = true;
     who.user          = session.user;
     who.role          = session.role;
     who.session       = session.id;
+    if (!security::allows(session.role, access.need)) {
+        return AuthResult::forbidden(std::move(who));
+    }
     return AuthResult::allow(std::move(who));
 }
 

@@ -120,6 +120,17 @@ for i, text in enumerate([
         '{"user":"ANA","password":"pw"}']):
     put("login", "seed%02d" % i, text)
 
+# ---- command: the body of POST /api/v1/commands -------------------------------------------
+for i, text in enumerate([
+        '{"type":"nop"}', '{"type":"set_mode","argument":2}', '{"type":"reset_counters","argument":0}',
+        '{"type":"set_mode","argument":4}', '{"type":"set_mode","argument":-1}', '{"type":"nop","argument":1}',
+        '{"type":"set_mode","argument":9223372036854775807}', '{"type":"set_mode","argument":18446744073709551615}',
+        '{"type":"set_mode","argument":1.0}', '{"type":"set_mode","argument":"1"}', '{"type":"reboot"}',
+        '{"type":"set_mode","argument":1,"id":9}', '{"argument":1}', "{}", "[]", "null", "", "{",
+        '{"type":"set_mode","argument":1,"argument":2}', '{"type":"nop"} x', '{"type":"' + "n" * 300 + '"}',
+        '{"' + "k" * 40 + '":1,"type":"nop"}']):
+    put("command", "seed%02d" % i, text)
+
 # ---- chain: flags (1 session, 2 Host, 4 JSON), method, path, peer, query, headers, body ---
 def chain(flags, method, path, peer=0, query="", headers=(), body=""):
     out = bytes([flags, method]) + S(path) + bytes([peer]) + S(query) + bytes([len(headers)])

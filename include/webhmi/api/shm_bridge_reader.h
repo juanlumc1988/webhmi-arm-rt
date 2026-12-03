@@ -19,6 +19,10 @@
 // then given up, so a writer stuck mid-write shows as "no status" rather than
 // holding the HTTP worker. The mutex only serialises the web side's own threads;
 // the RT side never touches it.
+//
+// It is also the commander: the command ring has one producer, so the sender is used under the
+// same mutex, which also guards the remapping, and it never holds a pointer into a mapping that
+// was replaced (a new region gets a new sender; the ids go on from where they were).
 
 #ifndef WEBHMI_API_SHM_BRIDGE_READER_H
 #define WEBHMI_API_SHM_BRIDGE_READER_H
@@ -26,16 +30,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 
 #include "webhmi/api/bridge_reader.h"
+#include "webhmi/bridge/command_channel.h"
 #include "webhmi/bridge/shm_region.h"
 
 namespace webhmi {
 namespace api {
 
-class ShmBridgeReader final : public IBridgeReader {
+class ShmBridgeReader final : public IBridgeReader, public IBridgeCommander {
 public:
     struct Options {
         std::string region_name         = "/webhmi";
@@ -52,6 +58,7 @@ public:
 
     BridgeSnapshot read() override;
     std::size_t drain_telemetry(bridge::TelemetryEvent* out, std::size_t max) override;
+    CommandReceipt send(bridge::CommandType type, std::int64_t argument) override;
 
 private:
     BridgeSnapshot read_locked(std::uint64_t now_ns);
@@ -63,6 +70,11 @@ private:
     bridge::SharedRegion region_;
     bool attempted_                = false;
     std::uint64_t last_attempt_ns_ = 0;
+
+    // The producer of the command ring of the mapping in `region_`; made at the first command
+    // after the region was attached, and dropped when it is replaced.
+    std::unique_ptr<bridge::CommandSender> sender_;
+    std::uint32_t next_command_id_ = 1;
 };
 
 }  // namespace api

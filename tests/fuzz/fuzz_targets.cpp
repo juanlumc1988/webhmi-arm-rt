@@ -15,6 +15,7 @@ int webhmi_fuzz_credentials(const std::uint8_t* data, std::size_t size);
 #ifdef WEBHMI_FUZZ_WITH_API
 int webhmi_fuzz_login(const std::uint8_t* data, std::size_t size);
 int webhmi_fuzz_chain(const std::uint8_t* data, std::size_t size);
+int webhmi_fuzz_command(const std::uint8_t* data, std::size_t size);
 #endif
 }
 
@@ -28,6 +29,7 @@ const std::vector<Target>& targets() {
         {"headers", webhmi_fuzz_headers}, {"credentials", webhmi_fuzz_credentials},
 #ifdef WEBHMI_FUZZ_WITH_API
         {"login", webhmi_fuzz_login},     {"chain", webhmi_fuzz_chain},
+        {"command", webhmi_fuzz_command},
 #endif
     };
     return all;

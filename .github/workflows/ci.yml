@@ -269,7 +269,8 @@ jobs:
         run: |
           cmake --build build-fuzz -j --target webhmi-fuzz-replay \
                 webhmi-fuzz-decode webhmi-fuzz-router webhmi-fuzz-config webhmi-fuzz-ws_message \
-                webhmi-fuzz-headers webhmi-fuzz-credentials webhmi-fuzz-login webhmi-fuzz-chain
+                webhmi-fuzz-headers webhmi-fuzz-credentials webhmi-fuzz-login webhmi-fuzz-chain \
+                webhmi-fuzz-command
 
       - name: Replay the corpus
         run: build-fuzz/tests/fuzz/webhmi-fuzz-replay tests/fuzz/corpus

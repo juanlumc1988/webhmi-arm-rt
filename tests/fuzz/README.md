@@ -20,6 +20,7 @@ router**. Designed in [ADR-0008](../../docs/adr/0008-authentication-sessions-and
 | `credentials` | the credentials file and a hash string | what is accepted prints and is accepted again; an error says why |
 | `login` | the body of `POST /api/v1/auth/login` | a session is made for exactly one body: the user and password that exist |
 | `chain` | a whole request (method, path, query, headers, body) with or without a live session | every answer has the security headers; without a session nothing is served but the health check (and a right login) |
+| `command` | the body of `POST /api/v1/commands`, over an RT side that is up | 202, 400 or (over 256 bytes) 413; a command is queued exactly when the answer is 202, and it is one `validate_command` accepts |
 
 ## Two ways to run them
 
