@@ -183,15 +183,23 @@ serialisation is also the global limit on how many passwords can be tried.
   (they score 1.5; before this, 4.6), and `test_deploy_units` pins the directives. Starting the units under
   a real `systemd` is **not** done: the environment this is built in has none, and a CI job nobody can run
   beforehand is what fails first. It is for the hardware gate (E7.4).
-* **Fuzz targets** (libFuzzer, ASan and UBSan) for: the query and percent decoding, the router, the
-  configuration, the client's WebSocket messages and UTF-8, the cookie, `Origin`, `Host` and
-  `X-Forwarded-For` parsers, the credentials file and the hash string, the bodies of login and
-  command, and **the whole chain with the router** driven by bytes (with a valid session, so that the
-  authenticated paths are reached). Each has a seed corpus in `tests/fuzz/corpus/<target>/`, where what
-  a finding was is kept as a regression. A small driver replays the corpus as an ordinary test in every
-  configuration, GCC, armv7 under `qemu-user` and the sanitizers included, and a CI job fuzzes for a
-  fixed number of runs with a fixed seed (a time limit would make the result depend on the machine). The
-  HTTP parser of cpp-httplib is a third party's and is not fuzzed here; that is written as a limit.
+* **Fuzz targets** (libFuzzer, ASan and UBSan; `tests/fuzz/`) for: the query and percent decoding, the
+  router, the configuration, the client's WebSocket messages and UTF-8, the cookie, `X-Forwarded-For`,
+  `Host`, `Origin` and `Content-Type` (through the guard), the credentials file and the hash string, the
+  body of login (and, with M6-9, of the command), and **the whole chain with the router** driven by bytes
+  (with or without the cookie of a live session, so that the requests that are let through are reached
+  too). Each target holds the code to a **property**, not only to not crashing: a login opens for exactly
+  one body, without a session nothing is served but the health check, every answer has the security
+  headers, the guard lets through no `Origin: null` and no site that is not this one, an accepted
+  configuration prints as one that is accepted again (`tests/fuzz/README.md` lists them). Each has a seed
+  corpus in `tests/fuzz/corpus/<target>/`, where what a finding was is kept as a regression. A small
+  program replays the corpus as an ordinary test (`fuzz_corpus_replay`) in every configuration, GCC, armv7
+  under `qemu-user` and the sanitizers included, and a CI job fuzzes each target for a fixed number of runs
+  with a fixed seed (a time limit would make the result depend on the machine). The HTTP parser and the
+  WebSocket framing of cpp-httplib are a third party's and are not fuzzed here; that is written as a limit.
+  A pass of 1.5 million runs per target found nothing, and the properties were checked by breaking the
+  code they guard (the origin check, the loopback rule of `X-Forwarded-For`, the password check, the access
+  table), which each target caught.
 
 ### 8. A command from the page (E6.6)
 

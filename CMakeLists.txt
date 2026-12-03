@@ -8,6 +8,10 @@ project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
 option(WEBHMI_BUILD_TESTS  "Build the unit tests" ON)
 option(WEBHMI_BUILD_SERVER "Build the HTTP server and the daemon" ON)
 option(WEBHMI_WERROR      "Treat warnings as errors" OFF)
+# The libFuzzer programs of tests/fuzz (docs/adr/0008, section 7). Clang only, and meant to be
+# configured with -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined,fuzzer-no-link" so that what they
+# call is instrumented too. The replay of the corpus is an ordinary test and needs none of this.
+option(WEBHMI_FUZZ        "Build the libFuzzer targets (Clang)" OFF)
 # The Mongoose adapter of the server spike (E5.3, docs/adr/0005). Off by default and never part of
 # the product's build: Mongoose is GPL-2.0-only or commercial, which is not compatible with
 # distributing this project's binaries under Apache-2.0 (D1). Fetched at configure time, pinned by

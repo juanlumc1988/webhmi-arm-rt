@@ -166,3 +166,6 @@ add_test(NAME stress_script COMMAND bash "${PROJECT_SOURCE_DIR}/tests/test-stres
 add_test(NAME bench_transport_smoke COMMAND webhmi-bench-transport --ops 3000)
 set_tests_properties(bench_transport_smoke PROPERTIES
     PASS_REGULAR_EXPRESSION "shm ring +consumer draining +accepted.*unix socket +consumer stalled +refused")
+
+# The fuzz targets, and the replay of their corpus as a test (docs/adr/0008, section 7).
+add_subdirectory(fuzz)
