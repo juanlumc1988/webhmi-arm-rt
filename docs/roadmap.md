@@ -68,7 +68,7 @@ ADR. The "Proposal" column is a recommendation, not a decision already made.
 | **E3** Configuration and profiles | Schema, profiles, resource application, systemd/cgroups | 3 | E0 (E2 to apply limits) | Medium |
 | **E4** WebSocket and telemetry | WS layer, rate-limited pump with backpressure | 4 | E1, E2, E3, E5.1 | Medium |
 | **E5** Server spike | Measurement harness, alternative adapters, ADR | 5 | E2 (E7 for RT latency) | Medium |
-| **E6** Security | Auth, TLS, hardening, audit, fuzzing | 6 | E2, E3 | Medium |
+| **E6** Security | Auth and sessions, proxy, hardening, audit, fuzzing, the command endpoint | 6 | E2, E3, E4 | Medium |
 | **E7** RT validation | cyclictest scripts, load, evaluator (E7.1-E7.3, in M4); the run on hardware (E7.4) is an open validation outside the milestones | 7 | E1.5 | Medium (E7.4 is not a gate) |
 | **E8** Front end | Scaffold, API mock, views, packaging | (in 2) | E0, D5 | Low |
 | **E9** Packaging and release | Install rules, tarball and `.deb` per architecture, versioning, licence inventory, the release (the content of M7) | (not in the document) | M3, E6 | Low |
@@ -116,7 +116,7 @@ Each milestone has a verifiable "done when".
 | **M4** | Server decided | Accepted ADR with a RAM, binary size and latency table per option, including WebSocket capability, plus indicative RT-impact numbers from the harness dry run on a host (E7.3); the final numbers would come from E7.4, an open validation for whoever has a board. | done (#10) |
 | **M5** | Live telemetry | N WS clients receive rate-limited telemetry; a slow client affects neither the others nor the RT side. | done (#11) |
 
-| **M6** | Secure | Auth, limits and hardening; the deployment behind a TLS-terminating proxy documented and its loopback-by-default behaviour tested (D8, closed); fuzzing of the request and configuration parsers with no open findings. | |
+| **M6** | Secure | Login with roles and sessions, the defences against what a browser can be made to do (`Host`, `Origin`, content type, security headers), the deployment behind a TLS-terminating proxy documented and its loopback-by-default behaviour tested (D8, closed), an audit that never holds a serving thread, hardened units, fuzz targets with a corpus and no open findings, and a command that an operator sends from the page and that is audited end to end ([ADR-0008](adr/0008-authentication-sessions-and-commands.md)). | |
 | **M7** | Release 1.0.0 | Interfaces versioned and frozen (HTTP API and OpenAPI, WebSocket protocol, configuration schema, bridge contract) and a test that their versions agree; installable artifacts per architecture built and tested in CI; changelog and third-party licence inventory; **the limits written** (what was not tested on a board) in the README, the release notes and [`hardware-validation.md`](hardware-validation.md); the `v1.0.0` tag with its release. Needs no hardware ([ADR-0006](adr/0006-scope-without-target-hardware.md)). | |
 
 Suggested releases: `0.1.0` after M2, `0.2.0` after M5, `1.0.0` is M7. No release claims real-time coexistence as measured, `1.0.0` included: what a release may and may not say is in [`hardware-validation.md`](hardware-validation.md).
@@ -148,7 +148,7 @@ Two levels: a **milestone** (one branch, one PR) and its **commits** (one per wo
 | M3 | `milestone/m3-applicable-profiles` | E3.3-E3.5 |
 | M4 | `milestone/m4-server-decided` | E5.1-E5.5, E7.1-E7.3 |
 | M5 | `milestone/m5-live-telemetry` | E4.1-E4.5 |
-| M6 | `milestone/m6-secure` | E6.1-E6.5 |
+| M6 | `milestone/m6-secure` | E6.1-E6.6 |
 | M7 | `milestone/m7-release` | E9.1-E9.4 |
 
 That is 8 milestone PRs to reach M7. The 50 work items stay visible as commits. E7.1-E7.3
@@ -253,13 +253,16 @@ The epic with the highest technical risk; see also the notes in [§7](#7-adjustm
 
 ### E6. Security (M6)
 
+Designed in [ADR-0008](adr/0008-authentication-sessions-and-commands.md).
+
 | Item | Content | Tests / edge cases |
 |---|---|---|
-| E6.1 | Authentication: a suitable password hash and a session/token with expiry; CSRF, CORS and security headers. | Wrong password, expired token, constant-time comparison. |
-| E6.2 | Termination at a proxy per D8, documented with what the daemon needs for it (it listens on loopback only). **In-process TLS (OpenSSL or mbedTLS) and certificate management are deferred**: they need CPU/RAM data from the hardware ([ADR-0006](adr/0006-scope-without-target-hardware.md)). | What the daemon owes the proxy is tested; a handshake test and expired/missing certificates only if TLS comes in. |
-| E6.3 | systemd hardening: `NoNewPrivileges`, `ProtectSystem`, minimal `CAP_*`, no root. Where the CI runner allows it, the units are also started under a real `systemd` and their limits read back. | `systemd-analyze security` with a threshold. |
-| E6.4 | Audit of commands sent to the RT side: **non-blocking** logging (it never holds a thread that serves the RT side) with rotation. | A full audit queue does not slow commands down. |
-| E6.5 | Fuzzing (libFuzzer + ASan/UBSan) of the request, config and WS-message parsers. | Seed corpus under `tests/`. |
+| E6.1 | Authentication: PBKDF2-HMAC-SHA256 in the tree (vectors on every architecture), a credentials file and `webhmi-passwd`, sessions with idle and absolute expiry, roles `viewer` and `operator`, a brute-force guard, the `Host` and `Origin` checks, `Content-Type`, no CORS, security headers, the WebSocket bound to its session. | Wrong password and unknown user cost the same, expired session, constant-time comparison, every route is 401 without a session, a rebinding `Host`, a foreign `Origin`, a full session table. |
+| E6.2 | Termination at a proxy per D8: no daemon beyond the loopback without a login, `server.trust_forwarded_for`, the proxy's side documented (nginx, Caddy). **In-process TLS and certificate management are deferred** ([ADR-0006](adr/0006-scope-without-target-hardware.md)). | What the daemon owes the proxy is tested (the configuration refuses an open listener, the forwarded address, `Host` kept); no handshake test: there is no TLS. |
+| E6.3 | systemd hardening: syscall filter checked against what the daemon calls, namespaces, `UMask`, loopback-only addresses, `LogsDirectory`. Not started under a real `systemd` (none where this is built; it is in [`hardware-validation.md`](hardware-validation.md)). | `systemd-analyze security --offline` with a threshold; the directives pinned by `test_deploy_units`. |
+| E6.4 | Audit: **non-blocking** JSON lines with a bounded queue, one writer thread and rotation by size; HTTP changes and refusals, and every command. | A full queue or a blocked writer does not slow a request or a command down; rotation; a write that fails. |
+| E6.5 | Fuzzing (libFuzzer + ASan/UBSan) of the query, router, configuration, WebSocket message, cookie/`Origin`/`Host`, credentials and body parsers, and of the whole chain; the corpus replays as a test in every configuration. | Seed corpus under `tests/fuzz/`; a CI job with a fixed number of runs and a fixed seed. |
+| E6.6 | `POST /api/v1/commands` for `operator`s, `IBridgeCommander` on the shared-memory reader, a login form and a control on the page. | Refused when the RT side is absent or stale, queue full, invalid, role; end to end with the simulator in a real browser. |
 
 ### E7. RT validation (M4; E7.4 open)
 
