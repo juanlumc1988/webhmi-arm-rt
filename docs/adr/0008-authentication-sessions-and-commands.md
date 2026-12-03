@@ -145,16 +145,23 @@ serialisation is also the global limit on how many passwords can be tried.
 
 ### 6. Audit (E6.4)
 
-* One line of JSON per event, in a file (`audit.path`, empty is off) opened `O_APPEND`, mode 0600, with a
-  sequence number and a UTC time. `audit.requests` is `changes` (default: what is not GET or HEAD, and every
-  refusal: 401, 403, 413, 429) or `all`. A command is always audited.
+* One line of JSON per event, in a file (`audit.path`, empty is off) opened `O_APPEND`, created with mode
+  0600 (a symbolic link in its place is refused), with a sequence number (which starts at 1 each time the
+  daemon starts) and a UTC time. `audit.requests` is `changes` (default: what is not GET or HEAD, and every
+  refusal: 401, 403, 413, 414, 415, 429, 431) or `all`. A command is always audited. What is kept of a
+  request is its address, method, path without the query, status, user and duration, and never its body,
+  headers or query; whatever a client sent is written as ASCII escapes, so it cannot end the line.
 * **It never makes a thread that serves wait.** `record()` takes a short mutex, appends to a queue bounded
-  in entries and bytes (`audit.queue_entries`, 1024) and returns. When the queue is full the event is
-  dropped and counted; the next line written says how many were lost (`{"type":"gap","dropped":N}`). One
-  writer thread drains the queue **without holding the mutex while it writes**.
+  in entries (`audit.queue_entries`, 1024; an entry is a few hundred bytes at most, the path being cut at
+  512) and returns. When the queue is full the event is dropped and counted; the next line written says
+  how many were lost (`{"type":"gap","dropped":N}`). One writer thread drains the queue **without holding
+  the mutex while it writes**.
 * **Rotation by size**: `audit.max_bytes` (1 MiB) and `audit.keep` (4): `audit.log` -> `audit.log.1` and so
-  on. A write that fails (no space, a path that went away) is counted, the batch dropped, the file reopened
-  one second later; nothing throws and nothing waits.
+  on. A write that fails (no space, a path that went away) is counted, the file closed and opened again
+  one second later (the writer tries once a second, not in a loop); the events of the batch that failed
+  are owed to the next line that is written, as a `gap`, like the ones dropped. Nothing throws and nothing
+  waits, and stopping the daemon does not wait for a disk that does not answer. A path that cannot be
+  opened at the start stops the start.
 * The commands are audited **by the one place that sends them** (the endpoint of section 8), with the user,
   the address, the id, the type and argument, and what happened, so that a line is complete. The hook of
   `CommandSender` stays for any other sender.

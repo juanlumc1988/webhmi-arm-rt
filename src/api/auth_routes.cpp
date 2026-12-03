@@ -95,6 +95,10 @@ bool register_auth_routes(http::Router* router, security::LoginService* login,
                      login->login(user, password, request.remote_address);
                  switch (result.outcome) {
                  case security::LoginResult::Outcome::kOk: {
+                     if (request.note) {  // the record of this request says whose session it made
+                         request.note->user    = result.session.user;
+                         request.note->session = result.session.id;
+                     }
                      http::Response r =
                          ok_json(identity_body(result.session.user, result.session.role, "password",
                                                sessions->config().idle_s));

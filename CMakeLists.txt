@@ -109,6 +109,14 @@ target_include_directories(webhmi_http PUBLIC include)
 target_link_libraries(webhmi_http PUBLIC webhmi::security webhmi::core)
 webhmi_configure(webhmi_http 17)
 
+# The record of who asked what (E6.4, docs/adr/0008): a queue that never makes a request wait, a
+# thread that writes it, and a file that rotates. It is an IAuditSink of the HTTP layer.
+add_library(webhmi_audit STATIC src/audit/audit_log.cpp)
+add_library(webhmi::audit ALIAS webhmi_audit)
+target_include_directories(webhmi_audit PUBLIC include)
+target_link_libraries(webhmi_audit PUBLIC webhmi::http Threads::Threads)
+webhmi_configure(webhmi_audit 17)
+
 # The telemetry of the web side (E4, docs/adr/0007): the pump that takes the RT side's events off the
 # ring and the messages the clients get. It sees the bridge reader as an interface and the
 # WebSocket layer as a sink, so nothing of the HTTP library is in it and it is built whatever
@@ -217,7 +225,7 @@ if(WEBHMI_BUILD_SERVER)
         src/daemon/daemon.cpp)
     add_library(webhmi::daemon ALIAS webhmi_daemon)
     target_link_libraries(webhmi_daemon
-        PUBLIC  webhmi::api webhmi::http webhmi::http_httplib webhmi::bridge webhmi::config
+        PUBLIC  webhmi::api webhmi::audit webhmi::http webhmi::http_httplib webhmi::bridge webhmi::config
                 webhmi::platform webhmi::telemetry)
     webhmi_configure(webhmi_daemon 17)
 

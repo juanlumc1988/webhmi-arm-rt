@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,6 +46,14 @@ struct Identity {
     std::uint64_t session = 0;                        // the session's id; 0 if there is none
 };
 
+// What the steps of the chain learn about a request that the step that keeps the record of it
+// (docs/adr/0008, audit) needs, though it is outside them and sees a request they have copied. The
+// copies of a request share one: the audit step makes it, the others write into it.
+struct RequestNote {
+    std::string user;           // who it was, if a session was found or made
+    std::uint64_t session = 0;  // and which
+};
+
 struct Request {
     Method method = Method::kGet;
     std::string path;                          // as received, percent-encoded, no query
@@ -54,6 +63,7 @@ struct Request {
     std::string remote_address;
     std::map<std::string, std::string> params;  // filled by the router from {name} segments
     Identity identity;                          // filled by the authentication step
+    std::shared_ptr<RequestNote> note;          // null unless the audit step made one
 
     // The first header of this name, if any.
     std::optional<std::string_view> header(std::string_view name) const;

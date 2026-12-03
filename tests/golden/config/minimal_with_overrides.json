@@ -1,4 +1,11 @@
 {
+  "audit": {
+    "keep": 2,
+    "max_bytes": 262144,
+    "path": "",
+    "queue_entries": 256,
+    "requests": "changes"
+  },
   "auth": {
     "allowed_origins": [],
     "anonymous_role": "viewer",

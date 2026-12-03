@@ -28,6 +28,10 @@ Middleware authenticate(IAuthenticator* authenticator) {
             // What goes on is a copy that says who asked, over whatever the request said.
             Request identified  = request;
             identified.identity = result.identity;
+            if (request.note) {
+                request.note->user    = result.identity.user;
+                request.note->session = result.identity.session;
+            }
             return next(identified);
         }
         case AuthResult::Outcome::kUnauthorized: {

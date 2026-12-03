@@ -15,8 +15,10 @@
 #include "webhmi/api/auth_routes.h"
 #include "webhmi/api/routes.h"
 #include "webhmi/api/shm_bridge_reader.h"
+#include "webhmi/audit/audit_log.h"
 #include "webhmi/bridge/shm_region.h"
 #include "webhmi/config/config.h"
+#include "webhmi/http/audit.h"
 #include "webhmi/http/auth.h"
 #include "webhmi/http/auth_password.h"
 #include "webhmi/http/forwarded.h"
@@ -252,24 +254,54 @@ bool Daemon::start(const config::Config& config, std::string* error) {
         return fail("the telemetry route could not be registered");
     }
 
+    // The record of who asked what. A path that cannot be written stops the start: a record that
+    // was asked for must not be quietly missing.
+    std::unique_ptr<audit::RotatingFile> audit_output;
+    std::unique_ptr<audit::AuditLog> audit_log;
+    if (!config.audit.path.empty()) {
+        audit::RotatingFile::Options file_options;
+        file_options.path      = config.audit.path;
+        file_options.max_bytes = config.audit.max_bytes;
+        file_options.keep      = config.audit.keep;
+        audit_output           = std::make_unique<audit::RotatingFile>(file_options);
+        if (!audit_output->open(&reason)) {
+            return fail(reason);
+        }
+        audit::AuditOptions audit_options;
+        audit_options.all_requests  = config.audit.requests == config::AuditRequests::kAll;
+        audit_options.queue_entries = config.audit.queue_entries;
+        audit_log = std::make_unique<audit::AuditLog>(audit_output.get(), audit_options);
+        if (!audit_log->start(&reason)) {
+            return fail(reason);
+        }
+    }
+
     reader_        = std::move(reader);
     authenticator_ = std::move(authenticator);
     sessions_      = std::move(sessions);
     throttle_      = std::move(throttle);
     login_         = std::move(login);
-    site_          = std::move(site);
-    router_        = std::move(router);
+    // The old log, if there was one, is destroyed (its thread joined) before its file.
+    audit_log_.reset();
+    audit_output_ = std::move(audit_output);
+    audit_log_    = std::move(audit_log);
+    site_         = std::move(site);
+    router_       = std::move(router);
     if (!config.frontend.static_dir.empty()) {
         router_.set_fallback(site_.handler());
     }
 
     // The order of the steps is the order a request meets them (docs/adr/0008): whose request it
     // is, the headers every answer has (so that the refusals of the steps after have them), the
-    // cheap refusals, what a browser can be made to do, and then who is asking. (The audit step
-    // goes after the first, when there is a sink to write to: E6.4.)
+    // cheap refusals, what a browser can be made to do, and then who is asking. The audit step is
+    // second, so that what it records is the address that was resolved and what the client was
+    // told, the refusals of the steps after it included.
     http::MiddlewareChain chain;
     if (config.server.trust_forwarded_for) {
         chain.use(http::resolve_client_address());
+    }
+    if (audit_log_ != nullptr) {
+        chain.use(http::audit_requests(audit_log_.get()));
     }
     chain.use(http::add_security_headers());
     chain.use(http::limit_requests(http::LimitsConfig()));
@@ -282,16 +314,20 @@ bool Daemon::start(const config::Config& config, std::string* error) {
         chain.wrap([this](const http::Request& request) { return router_.dispatch(request); });
     hub_ = telemetry ? make_hub(config, chain, sessions_.get()) : nullptr;
     // A null handler takes the endpoint away, as a daemon started again without telemetry needs.
-    if (!server_.set_websocket(kTelemetryPath, hub_, &reason)) {
+    const auto abandon = [&](const std::string& why) {
         hub_.reset();
         handler_ = http::Handler();
-        return fail(reason);
+        if (audit_log_ != nullptr) {
+            audit_log_->stop();
+        }
+        return fail(why);
+    };
+    if (!server_.set_websocket(kTelemetryPath, hub_, &reason)) {
+        return abandon(reason);
     }
 
     if (!server_.start(server_config(config, telemetry), handler_, &reason)) {
-        hub_.reset();
-        handler_ = http::Handler();
-        return fail(reason);
+        return abandon(reason);
     }
 
     // The pump is made last, once the server is listening: it is a thread that runs under what was
@@ -299,13 +335,16 @@ bool Daemon::start(const config::Config& config, std::string* error) {
     if (telemetry) {
         if (!start_pump(config, &reason)) {
             server_.stop();
-            hub_.reset();
-            handler_ = http::Handler();
-            return fail(reason);
+            return abandon(reason);
         }
         say(config::LogLevel::kInfo,
             "telemetry: " + std::to_string(config.telemetry.rate_hz) + " Hz to up to " +
                 std::to_string(config.telemetry.max_websockets) + " clients at " + kTelemetryPath);
+    }
+    if (audit_log_ != nullptr) {
+        say(config::LogLevel::kInfo,
+            "audit: " + std::string(config::to_string(config.audit.requests)) + " to " +
+                config.audit.path);
     }
     return true;
 }
@@ -346,6 +385,9 @@ void Daemon::stop() {
         pump_->stop();  // first: nothing more is given to the clients the server is about to end
     }
     server_.stop();
+    if (audit_log_ != nullptr) {
+        audit_log_->stop();  // after the server: the last requests are in what it writes
+    }
 }
 
 }  // namespace daemon

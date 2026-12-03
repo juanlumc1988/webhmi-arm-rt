@@ -79,6 +79,24 @@ Designed in [ADR-0008](../adr/0008-authentication-sessions-and-commands.md).
   default of the scheme (`:80` for `http`, `:443` for `https`), which a browser leaves out. One
   written otherwise could never match and is refused.
 
+## What is kept of who asked (`audit`)
+
+Designed in [ADR-0008](../adr/0008-authentication-sessions-and-commands.md), section 6.
+
+* `path` (empty in every profile: no record): an absolute path. The daemon appends one JSON object per
+  line, with a sequence number and a UTC time, to a file that it opens at start (it creates it with
+  mode 0600; an existing one keeps its own): a path it cannot write stops the start, so that a record that was asked for is not quietly missing. A symbolic
+  link in its place is refused. With the units of `deploy/` the place is `/var/log/webhmi/audit.log`.
+* `requests`: `changes` (what is not a GET or a HEAD, and every refusal) or `all`. What is kept of a
+  request is its address, method, path (without the query), status, user and duration: never the body,
+  the headers or the query. A command is kept whatever this says.
+* `max_bytes`, `keep`: the file is moved aside when a write would take it past `max_bytes`
+  (`audit.log` becomes `audit.log.1`, that one `.2`, and the one past `keep` is removed).
+* `queue_entries`: the events that may wait for the disk. **No request waits for the record**: when the
+  queue is full the event is dropped and counted, and the next line written is
+  `{"type":"gap","dropped":N}`, so that a hole is visible. The same line reports what could not be written
+  because the disk refused it. The `seq` of the lines also shows a hole.
+
 ## What is refused
 
 The file is read as strict JSON and a mistake is an error, never a guess. The errors are

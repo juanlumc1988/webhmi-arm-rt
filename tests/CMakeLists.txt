@@ -24,6 +24,7 @@ endif()
 # deploy/ against the profiles, and our own HTTP vocabulary, router and front-end table, none of
 # which includes the library.
 add_executable(webhmi_unit_tests
+    unit/test_audit_log.cpp
     unit/test_bridge_contract.cpp
     unit/test_command_channel.cpp
     unit/test_config.cpp
@@ -58,7 +59,7 @@ add_executable(webhmi_unit_tests
     unit/test_triple_buffer.cpp
     unit/test_version.cpp
     unit/test_ws_support.cpp)
-target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::bridge webhmi::http webhmi::security webhmi::passwd webhmi::telemetry webhmi::config webhmi::platform webhmi::rt_sim
+target_link_libraries(webhmi_unit_tests PRIVATE webhmi::core webhmi::audit webhmi::bridge webhmi::http webhmi::security webhmi::passwd webhmi::telemetry webhmi::config webhmi::platform webhmi::rt_sim
     webhmi::rt_eval nlohmann_json::nlohmann_json GTest::gtest_main)
 # src/config: the strict reader and the merge are tested on their own, through
 # the private header they have.

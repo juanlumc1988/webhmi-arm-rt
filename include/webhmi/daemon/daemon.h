@@ -43,6 +43,7 @@
 #include <string>
 
 #include "webhmi/api/shm_bridge_reader.h"
+#include "webhmi/audit/audit_log.h"
 #include "webhmi/config/config.h"
 #include "webhmi/http/auth.h"
 #include "webhmi/http/httplib_server.h"
@@ -116,6 +117,11 @@ public:
         return pump_ ? pump_->counters() : telemetry::PumpCounters();
     }
 
+    // What the audit log has taken in, written and dropped; zeros if there is none.
+    audit::AuditCounters audit_counters() const {
+        return audit_log_ ? audit_log_->counters() : audit::AuditCounters();
+    }
+
 private:
     // The steps of start(), each of which says why it failed.
     bool apply_process_resources(const config::Config& config, std::string* error) const;
@@ -130,6 +136,10 @@ private:
     std::unique_ptr<security::SessionStore> sessions_;  // password mode
     std::unique_ptr<security::LoginThrottle> throttle_;
     std::unique_ptr<security::LoginService> login_;
+    // The record of who asked what, when there is a path for it. The log is destroyed before the
+    // file it writes to, and both after the server whose threads call it.
+    std::unique_ptr<audit::RotatingFile> audit_output_;
+    std::unique_ptr<audit::AuditLog> audit_log_;
     http::StaticSite site_;
     http::Router router_;
     http::Handler handler_;

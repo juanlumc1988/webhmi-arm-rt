@@ -18,7 +18,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -668,6 +671,155 @@ TEST(Daemon, PasswordModeNeedsUsableCredentialsOrItDoesNotStart) {
     ASSERT_EQ(::chmod((tree.outside() / "empty").string().c_str(), 0600), 0);
     options.auth.credentials_file = (tree.outside() / "empty").string();
     EXPECT_FALSE(starts(options, &error)) << "a file with no user";
+}
+
+// ---- the record of who asked what ------------------------------------------------------------
+
+namespace {
+
+// The lines the daemon wrote to its audit log, each of which has to be a JSON document.
+std::vector<json> audit_lines(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::vector<json> lines;
+    std::string line;
+    while (std::getline(in, line)) {
+        lines.push_back(json::parse(line));
+    }
+    return lines;
+}
+
+std::string whole_file(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream out;
+    out << in.rdbuf();
+    return out.str();
+}
+
+config::Config audited_config(const TempTree& tree) {
+    config::Config options        = local_config();
+    options.auth.mode             = "password";
+    options.auth.credentials_file = write_fake_credentials(tree);
+    options.audit.path            = (tree.site() / "audit.log").string();
+    return options;
+}
+
+}  // namespace
+
+TEST(Daemon, TheRecordSaysWhoLoggedInWhoWasRefusedAndNeverWhatTheyTyped) {
+    const TempTree tree;
+    const config::Config options = audited_config(tree);
+    Daemon daemon(quick_passwords());
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    const std::uint16_t port = daemon.port();
+
+    EXPECT_EQ(http_exchange(port, "GET", "/api/v1/status").status, 401);
+    EXPECT_EQ(http_exchange(port, "POST", "/api/v1/auth/login", kJson,
+                            login_body("ana", "wrong-secret-9"))
+                  .status,
+              401);
+    const auto in = http_exchange(port, "POST", "/api/v1/auth/login", kJson,
+                                  login_body("ana", "ana-password-1"));
+    ASSERT_EQ(in.status, 200) << in.raw;
+    const std::string cookie = cookie_header(in);
+    ASSERT_FALSE(cookie.empty());
+    EXPECT_EQ(http_exchange(port, "GET", "/api/v1/status", cookie).status, 200);
+    EXPECT_EQ(http_exchange(port, "POST", "/api/v1/auth/logout", cookie).status, 200);
+    daemon.stop();  // what was accepted is written before stop() returns
+
+    const auto lines = audit_lines(tree.site() / "audit.log");
+    ASSERT_EQ(lines.size(), 4U) << "the GET that was served is not a change, so it is not here";
+    EXPECT_EQ(lines[0].at("path"), "/api/v1/status");
+    EXPECT_EQ(lines[0].at("status"), 401);
+    EXPECT_EQ(lines[0].at("user"), "");
+    EXPECT_EQ(lines[1].at("path"), "/api/v1/auth/login");
+    EXPECT_EQ(lines[1].at("status"), 401);
+    EXPECT_EQ(lines[1].at("user"), "") << "who was refused is nobody";
+    EXPECT_EQ(lines[2].at("path"), "/api/v1/auth/login");
+    EXPECT_EQ(lines[2].at("status"), 200);
+    EXPECT_EQ(lines[2].at("user"), "ana") << "the login names the session it made";
+    EXPECT_EQ(lines[3].at("path"), "/api/v1/auth/logout");
+    EXPECT_EQ(lines[3].at("user"), "ana") << "and the session found by its cookie";
+    for (const json& line : lines) {
+        EXPECT_EQ(line.at("addr"), "127.0.0.1");
+    }
+
+    const std::string text = whole_file(tree.site() / "audit.log");
+    EXPECT_EQ(text.find("ana-password-1"), std::string::npos);
+    EXPECT_EQ(text.find("wrong-secret-9"), std::string::npos);
+    EXPECT_EQ(text.find(cookie.substr(cookie.find('=') + 1, 20)), std::string::npos)
+        << "the cookie is a credential and is never written";
+    EXPECT_EQ(daemon.audit_counters().written, 4U);
+    EXPECT_EQ(daemon.audit_counters().dropped, 0U);
+}
+
+TEST(Daemon, WithAllEveryRequestIsInTheRecordAndTheRefusalsOfTheGuardToo) {
+    const TempTree tree;
+    config::Config options = audited_config(tree);
+    options.audit.requests = config::AuditRequests::kAll;
+    Daemon daemon(quick_passwords());
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    EXPECT_EQ(raw(daemon.port(), "GET /api/v1/health", "Host: localhost\r\n").status, 200);
+    EXPECT_EQ(raw(daemon.port(), "GET /api/v1/health", "Host: rebind.example\r\n").status, 403);
+    daemon.stop();
+
+    const auto lines = audit_lines(tree.site() / "audit.log");
+    ASSERT_EQ(lines.size(), 2U);
+    EXPECT_EQ(lines[0].at("status"), 200);
+    EXPECT_EQ(lines[1].at("status"), 403) << "the audit step is outside the guard";
+}
+
+TEST(Daemon, BehindAProxyTheRecordHasTheClientAndNotTheProxy) {
+    const TempTree tree;
+    config::Config options             = audited_config(tree);
+    options.server.trust_forwarded_for = true;
+    options.audit.requests             = config::AuditRequests::kAll;
+    Daemon daemon(quick_passwords());
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    EXPECT_EQ(raw(daemon.port(), "GET /api/v1/health",
+                  "Host: localhost\r\nX-Forwarded-For: 198.51.100.9\r\n")
+                  .status,
+              200);
+    daemon.stop();
+    const auto lines = audit_lines(tree.site() / "audit.log");
+    ASSERT_EQ(lines.size(), 1U);
+    EXPECT_EQ(lines[0].at("addr"), "198.51.100.9");
+}
+
+TEST(Daemon, WithoutAPathNoRecordIsKept) {
+    const TempTree tree;
+    config::Config options = local_config();
+    ASSERT_TRUE(options.audit.path.empty());
+    Daemon daemon;
+    std::string error;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    EXPECT_EQ(http_exchange(daemon.port(), "GET", "/api/v1/health").status, 200);
+    daemon.stop();
+    EXPECT_EQ(daemon.audit_counters().queued, 0U);
+}
+
+TEST(Daemon, ARecordThatCannotBeKeptStopsTheStartAndTheNextStartAppends) {
+    const TempTree tree;
+    config::Config options = audited_config(tree);
+    options.audit.path     = (tree.site() / "no-such-dir" / "audit.log").string();
+    Daemon daemon(quick_passwords());
+    std::string error;
+    EXPECT_FALSE(daemon.start(options, &error));
+    EXPECT_NE(error.find("no-such-dir"), std::string::npos) << error;
+    EXPECT_FALSE(daemon.running());
+
+    options.audit.path     = (tree.site() / "audit.log").string();
+    options.audit.requests = config::AuditRequests::kAll;
+    ASSERT_TRUE(daemon.start(options, &error)) << error;
+    EXPECT_EQ(http_exchange(daemon.port(), "GET", "/api/v1/health").status, 200)
+        << "mode password lets the health check through";
+    daemon.stop();
+    ASSERT_TRUE(daemon.start(options, &error)) << error;  // started again: the file is appended to
+    EXPECT_EQ(http_exchange(daemon.port(), "GET", "/api/v1/health").status, 200);
+    daemon.stop();
+    EXPECT_EQ(audit_lines(tree.site() / "audit.log").size(), 2U);
 }
 
 TEST(Daemon, AFrontEndThatCannotBeLoadedStopsTheStart) {

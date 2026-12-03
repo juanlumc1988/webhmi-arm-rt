@@ -190,6 +190,7 @@ constexpr LogLevel kLevels[]               = {LogLevel::kError, LogLevel::kWarn,
                                               LogLevel::kDebug};
 constexpr SlowClientPolicy kSlowPolicies[] = {SlowClientPolicy::kDrop,
                                               SlowClientPolicy::kDisconnect};
+constexpr AuditRequests kAuditRequests[]   = {AuditRequests::kChanges, AuditRequests::kAll};
 
 // The one in `all` whose name is `text`.
 template <typename Enum, std::size_t N>
@@ -213,6 +214,10 @@ bool parse_level(const std::string& text, LogLevel* out) {
 
 bool parse_slow_policy(const std::string& text, SlowClientPolicy* out) {
     return parse_name(kSlowPolicies, text, out);
+}
+
+bool parse_audit_requests(const std::string& text, AuditRequests* out) {
+    return parse_name(kAuditRequests, text, out);
 }
 
 void read_server(const json& v, ServerSettings* s, std::vector<Diagnostic>* problems) {
@@ -293,6 +298,19 @@ Config read_config(const json& doc, const std::string& profile, std::vector<Diag
         r.read_number("max_sessions", &c.auth.max_sessions);
         r.read_bool("cookie_secure", &c.auth.cookie_secure);
         r.read_strings("allowed_origins", &c.auth.allowed_origins);
+        r.finish();
+    }
+    if (const json* v = top.member("audit")) {
+        ObjectReader r(*v, "audit", problems);
+        r.read_string("path", &c.audit.path);
+        std::string requests;
+        if (r.read_string("requests", &requests) &&
+            !parse_audit_requests(requests, &c.audit.requests)) {
+            problems->push_back({"audit.requests", "must be one of: changes, all"});
+        }
+        r.read_number("max_bytes", &c.audit.max_bytes);
+        r.read_number("keep", &c.audit.keep);
+        r.read_number("queue_entries", &c.audit.queue_entries);
         r.finish();
     }
     if (const json* v = top.member("telemetry")) {
@@ -498,6 +516,17 @@ void validate_auth(const AuthSettings& a, Checker* check) {
     }
 }
 
+void validate_audit(const AuditSettings& a, Checker* check) {
+    if (a.path.size() > 4096 || a.path.find('\0') != std::string::npos) {
+        check->fail("audit.path", "must be a path of at most 4096 characters");
+    } else if (!a.path.empty() && (a.path.front() != '/' || a.path.back() == '/')) {
+        check->fail("audit.path", "must be an absolute path to a file, or empty for no record");
+    }
+    check->range("audit.max_bytes", a.max_bytes, 4096, std::uint64_t{1} << 30);
+    check->range("audit.keep", a.keep, 1, 16);
+    check->range("audit.queue_entries", a.queue_entries, 16, 65536);
+}
+
 void sort_problems(std::vector<Diagnostic>* problems) {
     std::sort(problems->begin(), problems->end(), [](const Diagnostic& a, const Diagnostic& b) {
         return a.path != b.path ? a.path < b.path : a.message < b.message;
@@ -526,6 +555,16 @@ const char* to_string(SlowClientPolicy policy) {
         return "disconnect";
     }
     return "drop";
+}
+
+const char* to_string(AuditRequests requests) {
+    switch (requests) {
+    case AuditRequests::kChanges:
+        return "changes";
+    case AuditRequests::kAll:
+        return "all";
+    }
+    return "changes";
 }
 
 const char* to_string(LogLevel level) {
@@ -578,6 +617,7 @@ std::vector<Diagnostic> validate(const Config& c) {
         check.fail("auth.mode", "must be a name of 1 to 32 lower-case letters, digits, '_' or '-'");
     }
     validate_auth(c.auth, &check);
+    validate_audit(c.audit, &check);
 
     check.range("telemetry.rate_hz", c.telemetry.rate_hz, 0, 1000);
     check.range("telemetry.max_websockets", c.telemetry.max_websockets, 0, 1024);
@@ -716,6 +756,11 @@ std::string to_json(const Config& c) {
                         {"max_sessions", c.auth.max_sessions},
                         {"cookie_secure", c.auth.cookie_secure},
                         {"allowed_origins", c.auth.allowed_origins}};
+    doc["audit"]     = {{"path", c.audit.path},
+                        {"requests", to_string(c.audit.requests)},
+                        {"max_bytes", c.audit.max_bytes},
+                        {"keep", c.audit.keep},
+                        {"queue_entries", c.audit.queue_entries}};
     doc["telemetry"] = {{"rate_hz", c.telemetry.rate_hz},
                         {"max_websockets", c.telemetry.max_websockets},
                         {"slow_client", to_string(c.telemetry.slow_client)},

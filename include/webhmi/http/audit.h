@@ -34,6 +34,8 @@ struct AuditEvent {
     std::string path;  // as received, percent-encoded, without the query; cut at kMaxAuditPath
     int status                = 0;  // what the client was sent
     std::uint64_t duration_us = 0;
+    std::string user;           // who the session was of, if there was one
+    std::uint64_t session = 0;  // and which
 };
 
 // A path longer than this is recorded cut here: a log line has a size.

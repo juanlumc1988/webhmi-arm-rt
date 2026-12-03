@@ -56,6 +56,17 @@
         "allowed_origins": { "type": "array", "maxItems": 16, "items": { "type": "string", "maxLength": 270 }, "description": "Origins, as `https://host[:port]`, that may send a request that changes something or open a WebSocket, besides the one the request's Host names." }
       }
     },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "maxLength": 4096, "description": "An absolute path to the file where the record of who asked what is kept, one JSON object per line (mode 0600; a symbolic link in its place is refused). Empty keeps no record. The directory must exist and be writable by the daemon: with the units of `deploy/`, `/var/log/webhmi/audit.log`." },
+        "requests": { "type": "string", "enum": ["changes", "all"], "description": "`changes`: what is not a GET or a HEAD, and every refusal (401, 403, 413, 414, 415, 429, 431). `all`: every request. A command is recorded either way." },
+        "max_bytes": { "type": "integer", "minimum": 4096, "maximum": 1073741824, "description": "The file is moved aside (`audit.log` becomes `audit.log.1`) when a write would take it past this." },
+        "keep": { "type": "integer", "minimum": 1, "maximum": 16, "description": "How many of the old files are kept; the oldest is removed." },
+        "queue_entries": { "type": "integer", "minimum": 16, "maximum": 65536, "description": "Events that may wait for the disk. When the queue is full the next ones are dropped, counted, and the next line written says how many (`type: gap`): a request is never held for the record." }
+      }
+    },
     "telemetry": {
       "type": "object",
       "additionalProperties": false,

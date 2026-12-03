@@ -48,6 +48,13 @@ constexpr Profile kProfiles[] = {
     "cookie_secure": true,
     "allowed_origins": []
   },
+  "audit": {
+    "path": "",
+    "requests": "changes",
+    "max_bytes": 1048576,
+    "keep": 4,
+    "queue_entries": 1024
+  },
   "telemetry": { "rate_hz": 50, "max_websockets": 16, "slow_client": "drop", "slow_client_ms": 5000 },
   "resources": {
     "cpu_affinity": [],
@@ -82,6 +89,13 @@ constexpr Profile kProfiles[] = {
     "cookie_secure": true,
     "allowed_origins": []
   },
+  "audit": {
+    "path": "",
+    "requests": "changes",
+    "max_bytes": 262144,
+    "keep": 2,
+    "queue_entries": 256
+  },
   "telemetry": { "rate_hz": 2, "max_websockets": 1, "slow_client": "disconnect", "slow_client_ms": 3000 },
   "resources": {
     "cpu_affinity": [],
@@ -115,6 +129,13 @@ constexpr Profile kProfiles[] = {
     "max_sessions": 4,
     "cookie_secure": true,
     "allowed_origins": []
+  },
+  "audit": {
+    "path": "",
+    "requests": "changes",
+    "max_bytes": 524288,
+    "keep": 3,
+    "queue_entries": 512
   },
   "telemetry": { "rate_hz": 10, "max_websockets": 4, "slow_client": "disconnect", "slow_client_ms": 5000 },
   "resources": {

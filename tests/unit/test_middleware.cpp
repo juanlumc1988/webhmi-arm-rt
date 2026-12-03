@@ -28,6 +28,7 @@
 #include "webhmi/http/router.h"
 #include "webhmi/http/server.h"
 #include "webhmi/http/types.h"
+#include "webhmi/security/role.h"
 
 using namespace webhmi::http;  // NOLINT(google-build-using-namespace)
 using webhmi::testing_support::header_of;
@@ -630,6 +631,34 @@ TEST_F(FullChain, ARequestRefusedByAuthenticationIsRecordedToo) {
     EXPECT_EQ(handler(get("/api/ping")).status, 401);
     ASSERT_EQ(sink_.events().size(), 1U);
     EXPECT_EQ(sink_.events()[0].status, 401);
+}
+
+TEST_F(FullChain, TheRecordSaysWhoAskedWhenAuthenticationKnows) {
+    Identity ana;
+    ana.user    = "ana";
+    ana.role    = webhmi::security::Role::kOperator;
+    ana.session = 42;
+    ScriptedAuthenticator knows(AuthResult::allow(ana));
+    MiddlewareChain chain;
+    chain.use(audit_requests(&sink_));
+    chain.use(authenticate(&knows));
+    const Handler handler = chain.wrap([this](const Request& r) { return router_.dispatch(r); });
+    EXPECT_EQ(handler(get("/api/ping")).status, 200);
+    ASSERT_EQ(sink_.events().size(), 1U);
+    EXPECT_EQ(sink_.events()[0].user, "ana");
+    EXPECT_EQ(sink_.events()[0].session, 42U);
+}
+
+TEST_F(FullChain, TheRecordOfARefusalNamesNobody) {
+    ScriptedAuthenticator denies(AuthResult::unauthorized());
+    MiddlewareChain chain;
+    chain.use(audit_requests(&sink_));
+    chain.use(authenticate(&denies));
+    const Handler handler = chain.wrap([this](const Request& r) { return router_.dispatch(r); });
+    EXPECT_EQ(handler(get("/api/ping")).status, 401);
+    ASSERT_EQ(sink_.events().size(), 1U);
+    EXPECT_EQ(sink_.events()[0].user, "");
+    EXPECT_EQ(sink_.events()[0].session, 0U);
 }
 
 TEST_F(FullChain, AnAuthenticatorThatFailsIsRecordedAs500) {

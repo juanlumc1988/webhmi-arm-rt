@@ -76,8 +76,13 @@ enum class LogLevel { kError, kWarn, kInfo, kDebug };
 // connection once it has been unable to take frames for telemetry.slow_client_ms.
 enum class SlowClientPolicy { kDrop, kDisconnect };
 
+// What the audit log keeps of the requests (docs/adr/0008, section 6): kChanges is what is not GET
+// or HEAD and every refusal; kAll is every request. A command is kept either way.
+enum class AuditRequests { kChanges, kAll };
+
 const char* to_string(SchedulerPolicy policy);
 const char* to_string(SlowClientPolicy policy);
+const char* to_string(AuditRequests requests);
 const char* to_string(LogLevel level);
 
 struct ServerSettings {
@@ -116,6 +121,14 @@ struct AuthSettings {
     std::vector<std::string> allowed_origins;  // besides the Host's own, for the Origin check
 };
 
+struct AuditSettings {
+    std::string path;  // an absolute path; empty keeps no record
+    AuditRequests requests      = AuditRequests::kChanges;
+    std::uint64_t max_bytes     = 0;  // the file is moved aside when it would pass this
+    std::uint32_t keep          = 0;  // and this many of the old ones are kept
+    std::uint32_t queue_entries = 0;  // events waiting for the disk; the next ones are dropped
+};
+
 struct TelemetrySettings {
     std::uint32_t rate_hz        = 0;  // 0: no telemetry is pushed
     std::uint32_t max_websockets = 0;  // 0: no WebSocket is served
@@ -144,6 +157,7 @@ struct Config {
     BridgeSettings bridge;
     FrontendSettings frontend;
     AuthSettings auth;
+    AuditSettings audit;
     TelemetrySettings telemetry;
     ResourceSettings resources;
     LogSettings log;
