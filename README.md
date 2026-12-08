@@ -1,15 +1,16 @@
 # webhmi-arm-rt
 Embedded web HMI for ARM Linux devices, served by a lightweight C++ server that coexists with real-time workloads. Configurable resource profiles, lock-free RT↔web bridge, PREEMPT_RT-aware, with unit tests and ARM cross-compilation.
 
-**Status: early.** The web side runs end to end against a simulated real-time process: a
+**Status: 1.0.0, made without a board.** The web side runs end to end against a simulated real-time process: a
 browser shows the real-time side's status and telemetry, and an operator that has signed in sends
-it commands, all through a C++ daemon that reads and writes it through shared memory. There is no target hardware, and the project is planned to close at `1.0.0` without
+it commands, all through a C++ daemon that reads and writes it through shared memory. There is no target hardware, and `1.0.0` was made without
 one: the property it is named for (the web side not disturbing a real-time deadline) is **designed
 for and not measured on any board**, and no release claims it as measured. What was tested, what was not,
 and the procedure for whoever has a board, are in [`docs/hardware-validation.md`](docs/hardware-validation.md)
 ([ADR-0006](docs/adr/0006-scope-without-target-hardware.md)).
 
 - [`docs/initial-scope.md`](docs/initial-scope.md): original context and scope (architecture, resource profiles, RT-coexistence requirements, test strategy).
+- [`CHANGELOG.md`](CHANGELOG.md) and [`docs/release-limits.md`](docs/release-limits.md): what a release holds, and what it was and was not tested on.
 - [`docs/roadmap.md`](docs/roadmap.md): epics, milestones, open decisions, and how work is split into pull requests and milestone branches.
 - [`docs/adr/`](docs/adr/): the decisions that shape the code, and why.
 
@@ -87,6 +88,20 @@ and the procedure for whoever has a board, are in [`docs/hardware-validation.md`
   (`cyclictest`, `wrk`, WebSocket clients, `stress-ng`), and the evaluator that decides whether the
   deadline was kept. Its dry run on a host, which validates nothing about the product, is in
   [`docs/benchmarks/`](docs/benchmarks/host-dry-run.md); the real run is E7.4, on the hardware: an open validation for whoever has a board, not a gate of the project.
+
+## Installing
+
+A release has a `.tar.gz` and a `.deb` for armv7 and for aarch64, and a `SHA256SUMS`: the daemon,
+`webhmi-passwd`, the three systemd units, the front end, an example configuration, and the documents and
+licences. [`deploy/README.md`](deploy/README.md) says where each file goes and what to do next; nothing
+is started by installing it. From source, `DESTDIR=/path/to/rootfs cmake --install build --prefix /usr` puts
+the same files there. Read [`docs/release-limits.md`](docs/release-limits.md) first.
+
+**Versions** ([ADR-0009](docs/adr/0009-versions-freeze-packages-and-release.md)): the product has one
+version, and each of its four interfaces (the HTTP API, the WebSocket protocol, the configuration
+schema and the bridge contract) has its own, in its own document, by the rules of semantic versioning.
+[`docs/interfaces.lock.json`](docs/interfaces.lock.json) holds what each was in each release, and a test
+fails when a document changes and its version does not.
 
 ## Trying it
 
@@ -166,7 +181,7 @@ are blocking: `.clang-tidy` treats every warning as an error.
 Written here so that nobody has to find them out. The details and the procedure to close each one are in
 [`docs/hardware-validation.md`](docs/hardware-validation.md) and in the ADRs.
 
-- **No board.** Nothing was run on target hardware: the code is built for armv7 and aarch64 and its tests
+- **No board.** This release was not run on a board: the code is built for armv7 and aarch64 and its tests
   run under QEMU user-mode, which proves it compiles and behaves, and nothing about timing. The
   real-time coexistence is designed for and not measured.
 - **No TLS in the daemon.** It listens on the loopback by default; across a network it goes behind a proxy
@@ -178,9 +193,12 @@ Written here so that nobody has to find them out. The details and the procedure 
   default and were not timed on a board: calibrate them there (`webhmi-passwd --calibrate MS`).
 - **The systemd units were verified, not started**: `systemd-analyze verify` and a score of their
   exposure run in CI; no real `systemd` booted them.
+- **The packages were not installed on a board**, are not signed (checksums only), and are built with GCC 13
+  against glibc 2.39: they need `libc6 >= 2.38` and `libstdc++6 >= 13.1` (an older image builds from source).
 - **Fuzzing covers our parsers and chain**, not the HTTP parser and WebSocket framing of cpp-httplib,
   which are a third party's.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE). What is fetched or bundled that is not ours, its licence and whether it
+is in the packages: [`licenses/`](licenses/).

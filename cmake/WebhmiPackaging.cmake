@@ -65,6 +65,7 @@ install(FILES
         "${PROJECT_SOURCE_DIR}/CHANGELOG.md"
         "${PROJECT_SOURCE_DIR}/LICENSE"
         "${PROJECT_SOURCE_DIR}/docs/hardware-validation.md"
+        "${PROJECT_SOURCE_DIR}/docs/release-limits.md"
     DESTINATION ${WEBHMI_DOC_DIR})
 install(FILES "${PROJECT_SOURCE_DIR}/deploy/README.md" DESTINATION ${WEBHMI_DOC_DIR}/deploy)
 # The licences of what is in the programs and in the page, and the inventory of the rest (E9.3).

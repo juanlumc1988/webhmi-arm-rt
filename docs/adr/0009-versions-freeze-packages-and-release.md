@@ -163,6 +163,33 @@ tests of them run in the CI), so that the file of the workflow only orders them.
 * A `1.x` that raises an interface's version has a line to add in the lock and in the changelog; a `2.0.0`
   has the rest of what a major means, written then.
 
+## As built
+
+What the design above became, where it is not just the design:
+
+* **Scripts** (`scripts/`): `release-version.sh` (the `project()` version), `release-check.sh` (tag,
+  version and changelog agree), `release-notes.sh` (the section of the changelog, then
+  `docs/release-limits.md` unedited, then how to check the files), `release-checksums.sh` (`SHA256SUMS`,
+  refusing a directory with anything but packages in it), `release-ci-status.sh` (whether CI passed
+  for a commit, from the answer of the runs API) and `package.sh` (one architecture: configure for
+  `/usr`, build, CPack, then `check-package.sh` on both files). `tests/release/test-release-scripts.sh`
+  runs them on trees made for the purpose, as the ctest `release_scripts` (it needs `jq`, which the
+  runners have).
+* **Jobs**: `check`, `web`, `package` (armv7, aarch64) and `publish`. Only the **push of a tag** publishes:
+  a run started by hand on a tag has `github.ref_type == 'tag'` too, so the event is part of the
+  condition. For a tag, `check` also requires that the commit be an ancestor of `origin/main` and that a
+  run of `CI` have passed for it; for the other two events the tag it checks is `v` plus the version
+  of the project. `gh release create --verify-tag` fails if the release exists, and nothing
+  replaces one.
+* **x86-64** is not a release artifact (the target is ARM): `package.sh --arch x86_64` exists to run the
+  same steps on a host.
+* **Licences**: the entry of Vite in the inventory keeps only the head of Vite's licence file, because
+  what the bundle has of Vite is its module-preload helper; the rest of that file is for what Vite
+  bundles into itself.
+* **Not tried before a tag:** the step that creates the release, and `release-ci-status.sh` against the
+  live API (its tests use the answers' shape, not the service). Both are a few lines; every other step
+  runs in the pull request and by hand.
+
 ## Alternatives considered
 
 **The same version in all five places.** What the roadmap says. Rejected for the reason in the context:

@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: Apache-2.0
+# Part of webhmi-arm-rt -- embedded web HMI for ARM Linux that coexists with
+# real-time workloads.
+
+name: Release
+
+# docs/adr/0009, section 7. The same jobs run on three events, and only the first publishes:
+#
+#   * the push of a tag `v*`: the release itself;
+#   * a run started by hand, to try everything but the publishing on any branch;
+#   * a pull request that touches what the release is made of, so that a change to the packaging
+#     cannot reach main without the packages having been made.
+#
+# What a run of the last two leaves is the files and the notes, as an artifact of the run.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - cmake/WebhmiPackaging.cmake
+      - cmake/toolchains/**
+      - scripts/package.sh
+      - scripts/check-package.sh
+      - scripts/release-*.sh
+      - tests/package/**
+      - tests/release/**
+      - licenses/**
+      - docs/release-limits.md
+      - CHANGELOG.md
+
+permissions:
+  contents: read
+
+# A run for a tag is never cancelled (half a release is worse than none); the one of a pull request
+# is, by the next commit.
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The tag, the version of the project and the changelog agree; and, for a tag, the commit is on main
+  # and CI passed for it. The release does not repeat what CI does: it refuses a commit CI has not passed.
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.what.outputs.tag }}
+      version: ${{ steps.what.outputs.version }}
+      publish: ${{ steps.what.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Only the push of a tag publishes. A run started by hand on a tag has `ref_type` tag too, so the
+      # event is part of the test.
+      - name: What is being released
+        id: what
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = push ] && [ "$REF_TYPE" = tag ]; then
+            tag=$REF_NAME
+            publish=true
+          else
+            tag="v$(scripts/release-version.sh)"
+            publish=false
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag $tag, publishing: $publish"
+
+      - name: The tag, the version and the changelog agree
+        env:
+          TAG: ${{ steps.what.outputs.tag }}
+        run: scripts/release-check.sh "$TAG"
+
+      - name: The commit is on main
+        if: steps.what.outputs.publish == 'true'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: CI passed for the commit
+        if: steps.what.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&per_page=100" |
+            scripts/release-ci-status.sh "$GITHUB_SHA"
+
+  # The front end that the packages carry. Node is for building it and never goes to the device.
+  web:
+    name: web
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Licence texts
+        run: npm run check-licences
+
+      - name: Build and precompress
+        run: npm run package
+
+      - name: Size budget
+        run: npm run check-size
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 14
+
+  # The packages of one architecture: built for the prefix /usr, made with CPack, and then checked as a
+  # user has them (unpacked, and the daemon run from the result under qemu-user), by the script that
+  # a person runs on a host. The package that is checked is the one that is published.
+  package:
+    name: package / ${{ matrix.arch }}
+    needs: [check, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: armv7
+            toolchain: arm-linux-gnueabihf
+          - arch: aarch64
+            toolchain: aarch64-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++-${{ matrix.toolchain }} qemu-user
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Make and check the packages
+        run: scripts/package.sh --arch ${{ matrix.arch }} --web-dist web/dist --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  # The checksums, the notes and, for a tag, the release. The only job that can write to the repository.
+  # `gh release create` fails if the tag already has a release: a release is never replaced.
+  publish:
+    name: ${{ needs.check.outputs.publish == 'true' && 'publish' || 'notes and checksums' }}
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: scripts/release-checksums.sh dist
+
+      - name: Notes
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          # The links of the notes point at the files as they are at the tag (and, in a run that is not
+          # a release, at a tag that does not exist yet: they are checked in the notes, not followed).
+          export WEBHMI_NOTES_BASE="https://github.com/$GITHUB_REPOSITORY/blob/$TAG"
+          scripts/release-notes.sh "$VERSION" > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+          echo "--- files"
+          ls -l dist
+
+      - name: Keep the files and the notes of the run
+        if: needs.check.outputs.publish != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            dist/*
+            notes.md
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create the release
+        if: needs.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/* \
+            --verify-tag \
+            --title "webhmi-arm-rt ${TAG#v}" \
+            --notes-file notes.md

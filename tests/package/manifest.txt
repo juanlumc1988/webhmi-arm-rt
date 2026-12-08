@@ -26,3 +26,4 @@ usr/share/doc/webhmi/licenses/inventory.json
 usr/share/doc/webhmi/licenses/nlohmann-json.LICENSE.MIT
 usr/share/doc/webhmi/licenses/preact.LICENSE
 usr/share/doc/webhmi/licenses/vite.LICENSE
+usr/share/doc/webhmi/release-limits.md

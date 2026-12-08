@@ -57,7 +57,8 @@ that is designed for and has a harness and a procedure, and is not measured
 
 - The configuration file has no version of its own. A key that a later `1.x` adds is optional.
 - Sessions do not survive a restart. The password of a user changes with `webhmi-passwd` and a restart.
-- The first run of the release workflow is the one of this tag: it was tried on the branch and by hand
-  without publishing, and it is the only part of the release that was not tried on a published tag.
+- This tag is the first that the release workflow publishes. Its runs on a pull request and by hand make
+  the same packages, checksums and notes and publish nothing: the step that creates the release is the
+  only one that a tag alone exercises.
 
 [1.0.0]: https://github.com/juanlumc1988/webhmi-arm-rt/releases/tag/v1.0.0

@@ -188,6 +188,11 @@ set_tests_properties(rt_sim_cli_rejects_a_bad_region_name PROPERTIES
 # none of the tools they drive.
 add_test(NAME rt_scripts_command_lines COMMAND bash "${PROJECT_SOURCE_DIR}/tests/rt/test-scripts.sh")
 
+# The scripts that the release workflow runs (E9.4, docs/adr/0009): the version, the check of a tag, the
+# notes with their limits, the checksums and the test of whether CI passed. The workflow cannot be tried
+# before a tag, so what it runs is tried here, on trees made for the purpose. Needs jq.
+add_test(NAME release_scripts COMMAND bash "${PROJECT_SOURCE_DIR}/tests/release/test-release-scripts.sh")
+
 # scripts/stress.sh, which runs the unit tests as a CI runner does, against a stand-in for them.
 add_test(NAME stress_script COMMAND bash "${PROJECT_SOURCE_DIR}/tests/test-stress.sh")
 
