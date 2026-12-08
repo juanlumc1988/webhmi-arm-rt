@@ -20,3 +20,9 @@ usr/share/doc/webhmi/deploy/README.md
 usr/share/doc/webhmi/deploy/examples/cpu-affinity.conf
 usr/share/doc/webhmi/deploy/examples/proxy-on-another-host.conf
 usr/share/doc/webhmi/hardware-validation.md
+usr/share/doc/webhmi/licenses/README.md
+usr/share/doc/webhmi/licenses/cpp-httplib.LICENSE
+usr/share/doc/webhmi/licenses/inventory.json
+usr/share/doc/webhmi/licenses/nlohmann-json.LICENSE.MIT
+usr/share/doc/webhmi/licenses/preact.LICENSE
+usr/share/doc/webhmi/licenses/vite.LICENSE

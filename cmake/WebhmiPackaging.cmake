@@ -67,6 +67,8 @@ install(FILES
         "${PROJECT_SOURCE_DIR}/docs/hardware-validation.md"
     DESTINATION ${WEBHMI_DOC_DIR})
 install(FILES "${PROJECT_SOURCE_DIR}/deploy/README.md" DESTINATION ${WEBHMI_DOC_DIR}/deploy)
+# The licences of what is in the programs and in the page, and the inventory of the rest (E9.3).
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/licenses/" DESTINATION ${WEBHMI_DOC_DIR}/licenses)
 install(FILES
         "${PROJECT_SOURCE_DIR}/docs/api/openapi.json"
         "${PROJECT_SOURCE_DIR}/docs/api/telemetry-websocket.json"

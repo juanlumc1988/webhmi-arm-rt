@@ -41,6 +41,7 @@ add_executable(webhmi_unit_tests
     unit/test_http_types.cpp
     unit/test_interfaces.cpp
     unit/test_latency_stats.cpp
+    unit/test_licences.cpp
     unit/test_openapi_validator.cpp
     unit/test_os_resources.cpp
     unit/test_platform.cpp
@@ -72,6 +73,7 @@ if(CMAKE_CROSSCOMPILING_EMULATOR)
 endif()
 target_compile_definitions(webhmi_unit_tests PRIVATE
     WEBHMI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    WEBHMI_NLOHMANN_JSON_SOURCE_DIR="${nlohmann_json_SOURCE_DIR}"
     WEBHMI_EXPECTED_VERSION="${PROJECT_VERSION}"
     WEBHMI_EXPECTED_ARCH="${WEBHMI_EXPECTED_ARCH}"
     WEBHMI_EXPECTED_POINTER_BYTES=${CMAKE_SIZEOF_VOID_P})
@@ -109,6 +111,7 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_ws_contract.cpp)
     target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon
         webhmi_bench_app httplib::httplib)
+    target_compile_definitions(webhmi_unit_tests PRIVATE WEBHMI_HTTPLIB_SOURCE_DIR="${httplib_SOURCE_DIR}")
     add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim webhmi-bench-httplib webhmi-bench-baseline
         webhmi-bench-ws-httplib webhmi-ws-load)
     # What is installed (E9.1, docs/adr/0009): the build tree installed into a staging root, as an
