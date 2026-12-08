@@ -42,7 +42,10 @@ ws.onmessage = (event) => { const message = JSON.parse(event.data); /* ... */ };
 
 Text frames only (a binary one ends the connection with 1003), each one a JSON object with `"v"`, the
 version of the protocol, and `"type"`. A client **ignores the fields it does not know**: adding a field to
-a message keeps version 1; changing the meaning of one, or removing it, is a new version.
+a message keeps version 1; changing the meaning of one, or removing it, is a new version. The
+document itself, [`telemetry-websocket.json`](telemetry-websocket.json), has a version of three numbers
+(`info.version`): its major is the `v` of the messages, a new field is a minor, and a correction of the
+text a patch ([ADR-0009](../adr/0009-versions-freeze-packages-and-release.md)).
 
 ### Server to client
 

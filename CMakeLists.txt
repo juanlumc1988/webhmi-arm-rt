@@ -3,7 +3,7 @@
 # real-time workloads.
 
 cmake_minimum_required(VERSION 3.20)
-project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
+project(webhmi-arm-rt VERSION 1.0.0 LANGUAGES CXX)
 
 option(WEBHMI_BUILD_TESTS  "Build the unit tests" ON)
 option(WEBHMI_BUILD_SERVER "Build the HTTP server and the daemon" ON)

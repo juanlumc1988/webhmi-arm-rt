@@ -31,7 +31,9 @@ Every key is optional. `profile` names the profile (`shared` if absent) and an o
 given for a section changes **only the keys it contains**: the file above is `minimal`
 with the port, the CPUs and the front end changed. A list (`cpu_affinity`) replaces the
 profile's list as a whole. `"$schema"` is accepted and ignored: it is how an editor is
-pointed at [the schema](webhmi-config.schema.json).
+pointed at [the schema](webhmi-config.schema.json). The schema has a version (its top-level `version`,
+three numbers): a key that a later release adds is optional and is a minor, one that goes or changes its
+meaning is a major ([ADR-0009](../adr/0009-versions-freeze-packages-and-release.md)). The file has none.
 
 ## Whom the server answers (`server.allowed_hosts`, `server.trust_forwarded_for`)
 
