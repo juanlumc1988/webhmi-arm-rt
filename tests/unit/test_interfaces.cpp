@@ -8,6 +8,7 @@
 // the same. Both read the files as they are shipped, from the source tree.
 
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
+#include <nlohmann/json_fwd.hpp>
 
 #include <cstddef>
 #include <filesystem>

@@ -9,6 +9,7 @@
 // from them says a licence that is not the one of what is shipped, which is the thing it is for.
 
 #include <nlohmann/json.hpp>  // IWYU pragma: keep
+#include <nlohmann/json_fwd.hpp>
 
 #include <filesystem>
 #include <fstream>
