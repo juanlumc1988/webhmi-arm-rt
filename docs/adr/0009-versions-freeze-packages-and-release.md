@@ -179,8 +179,19 @@ What the design above became, where it is not just the design:
   a run started by hand on a tag has `github.ref_type == 'tag'` too, so the event is part of the
   condition. For a tag, `check` also requires that the commit be an ancestor of `origin/main` and that a
   run of `CI` have passed for it; for the other two events the tag it checks is `v` plus the version
-  of the project. `gh release create --verify-tag` fails if the release exists, and nothing
-  replaces one.
+  of the project. The last step is `scripts/release-publish.sh`: if the tag has no release it creates
+  one (with `--verify-tag`: a tag that is not there is not made), and if it has one it **adds the files**
+  and leaves its text alone, because the web of GitHub makes the tag and the release together and the
+  release is there by the time the workflow gets to it. Nothing is replaced (no `--clobber`), a file the
+  release already has is an error, and at the end the release is asked for its files and the step
+  fails if one of ours is not there. In a run that does not publish, the same script runs with
+  `--dry-run`, which asks GitHub the same question and changes nothing.
+* **Making a release.** Push the tag with git (`git tag vX.Y.Z && git push origin vX.Y.Z`) from a commit of
+  `main` whose CI has finished and passed: the first job refuses a commit without a passed `CI` run,
+  and a tag that was pushed too soon is run again with *Re-run failed jobs* on the run, which is why
+  a failed run is not deleted. Creating the tag and the release in the web of GitHub also works: the
+  workflow adds the packages and `SHA256SUMS` to that release. The workflow that runs is the one of the
+  commit that is tagged.
 * **x86-64** is not a release artifact (the target is ARM): `package.sh --arch x86_64` exists to run the
   same steps on a host.
 * **Licences**: the entry of Vite in the inventory keeps only the head of Vite's licence file, because

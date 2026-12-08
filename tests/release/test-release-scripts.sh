@@ -191,6 +191,112 @@ else
     failed=1
 fi
 
+# ---- What is done with the files: create the release, or add them to the one that exists -------------------
+# A stand-in for gh that keeps the state of a release (does it exist, which files does it have) and logs
+# what it was asked. What it must never be asked is to replace anything.
+fake=$work/fake
+mkdir -p "$fake/bin"
+cat > "$fake/bin/gh" <<'EOT'
+#!/usr/bin/env bash
+d=$FAKE_DIR
+printf 'gh %s\n' "$*" >> "$d/log"
+case "$1" in
+    api)
+        if [ -f "$d/broken" ]; then echo "gh: error connecting to api.github.com" >&2; exit 1; fi
+        if [ ! -f "$d/exists" ]; then echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
+        case "$*" in
+            *--jq*) cat "$d/assets" ;;
+            *)      echo '{"id":1,"draft":false}' ;;
+        esac ;;
+    release)
+        if [ -f "$d/fail" ]; then echo "gh: release $2 failed" >&2; exit 1; fi
+        touch "$d/exists"
+        for arg in "$@"; do
+            case "$arg" in "$FAKE_FILES"/*) basename "$arg" >> "$d/assets" ;; esac
+        done
+        if [ -f "$d/drop" ]; then
+            grep -vxF "$(cat "$d/drop")" "$d/assets" > "$d/assets.kept" || true
+            mv "$d/assets.kept" "$d/assets"
+        fi ;;
+esac
+EOT
+chmod +x "$fake/bin/gh"
+
+files=$work/release-files
+mkdir -p "$files"
+for name in webhmi-arm-rt-2.0.0-armv7.tar.gz webhmi-arm-rt_2.0.0_armhf.deb; do printf 'x\n' > "$files/$name"; done
+(cd "$files" && sha256sum ./*.tar.gz ./*.deb | sed 's| \./| |' > SHA256SUMS)
+printf 'the notes\n' > "$work/the-notes.md"
+
+# publish <state...> -- <args...>: the state of the release (exists, broken, fail, drop=NAME), then the arguments.
+publish() {
+    rm -rf "$fake/state"
+    mkdir -p "$fake/state"
+    : > "$fake/state/assets"
+    while [ "$1" != "--" ]; do
+        case "$1" in
+            drop=*) printf '%s\n' "${1#drop=}" > "$fake/state/drop" ;;
+            *)      : > "$fake/state/$1" ;;
+        esac
+        shift
+    done
+    shift
+    env PATH="$fake/bin:$PATH" FAKE_DIR="$fake/state" FAKE_FILES="$files" GITHUB_REPOSITORY=owner/name \
+        "$scripts/release-publish.sh" "$@"
+}
+log() { out=$(cat "$fake/state/log" 2>/dev/null || true); }
+
+check "no release: it is made" 0 publish -- v2.0.0 "$files" "$work/the-notes.md"
+has "it says that it creates" "has no release: it is created"
+has "it says that the release is complete" "has its 3 files"
+log
+has "it creates" "gh release create v2.0.0"
+has "it is told to verify the tag" "--verify-tag"
+has "it gives the notes" "--notes-file $work/the-notes.md"
+has "it gives a title" "--title webhmi-arm-rt 2.0.0"
+lacks "it does not upload to what it created" "gh release upload"
+lacks "it never replaces" "--clobber"
+
+check "a release by hand: the files are added" 0 publish exists -- v2.0.0 "$files" "$work/the-notes.md"
+has "it says that the text is left" "its text is not touched"
+has "it says that it adds" "has a release already"
+log
+has "it uploads" "gh release upload v2.0.0"
+lacks "it does not create a second one" "gh release create"
+lacks "it never replaces (upload)" "--clobber"
+lacks "it does not edit the text" "gh release edit"
+
+check "the service does not keep a file: it fails" 1 publish exists drop=SHA256SUMS -- v2.0.0 "$files" "$work/the-notes.md"
+has "it names the file that is missing" "SHA256SUMS is not in the release of v2.0.0"
+
+check "the answer of the API is an error that is not a 404: it does nothing" 1 publish broken -- v2.0.0 "$files" "$work/the-notes.md"
+has "it says that it could not ask" "could not ask whether v2.0.0 has a release"
+log
+lacks "it did not create" "gh release create"
+lacks "it did not upload" "gh release upload"
+
+check "the upload fails: it fails" 1 publish exists fail -- v2.0.0 "$files" "$work/the-notes.md"
+check "the creation fails: it fails" 1 publish fail -- v2.0.0 "$files" "$work/the-notes.md"
+
+check "dry run, no release" 0 publish -- --dry-run v2.0.0 "$files" "$work/the-notes.md"
+has "it says what it would do" "(dry run) would create it with: SHA256SUMS"
+log
+lacks "it changed nothing" "gh release create"
+check "dry run, a release" 0 publish exists -- --dry-run v2.0.0 "$files" "$work/the-notes.md"
+has "it says what it would add" "(dry run) would add: SHA256SUMS"
+log
+lacks "it changed nothing (upload)" "gh release upload"
+
+mkdir -p "$work/no-sums" && printf 'x\n' > "$work/no-sums/a.tar.gz"
+check "no SHA256SUMS: it does not publish" 2 publish -- v2.0.0 "$work/no-sums" "$work/the-notes.md"
+mkdir -p "$work/only-sums" && printf 'x\n' > "$work/only-sums/SHA256SUMS"
+check "only SHA256SUMS: it does not publish" 2 publish -- v2.0.0 "$work/only-sums" "$work/the-notes.md"
+check "no notes: it does not publish" 2 publish -- v2.0.0 "$files" "$work/missing.md"
+check "not a tag of a release" 2 publish -- 2.0.0 "$files" "$work/the-notes.md"
+check "no repository" 2 env -u GITHUB_REPOSITORY PATH="$fake/bin:$PATH" FAKE_DIR="$fake/state" "$scripts/release-publish.sh" v2.0.0 "$files" "$work/the-notes.md"
+log
+lacks "nothing was asked of GitHub with a bad input" "gh release"
+
 if [ "$failed" -eq 0 ]; then
     echo "release scripts: $count checks ok"
 fi

@@ -177,7 +177,8 @@ jobs:
           retention-days: 14
 
   # The checksums, the notes and, for a tag, the release. The only job that can write to the repository.
-  # `gh release create` fails if the tag already has a release: a release is never replaced.
+  # scripts/release-publish.sh creates the release or adds the files to the one that exists, and never
+  # replaces anything.
   publish:
     name: ${{ needs.check.outputs.publish == 'true' && 'publish' || 'notes and checksums' }}
     needs: [check, package]
@@ -221,13 +222,20 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Create the release
+      # What the step below would do, with no change: it asks GitHub the same question, so that the
+      # part of the publishing that can be tried before a tag is tried on every run that is not one.
+      - name: What publishing would do
+        if: needs.check.outputs.publish != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: scripts/release-publish.sh --dry-run "$TAG" dist notes.md
+
+      # Creates the release, or, if the tag has one already (the web of GitHub makes the tag and the
+      # release together), adds the files to it. Never replaces a release or a file.
+      - name: Publish
         if: needs.check.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
-        run: |
-          gh release create "$TAG" dist/* \
-            --verify-tag \
-            --title "webhmi-arm-rt ${TAG#v}" \
-            --notes-file notes.md
+        run: scripts/release-publish.sh "$TAG" dist notes.md
