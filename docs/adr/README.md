@@ -18,3 +18,4 @@ roadmap's "Decisions and ADRs" section of the milestone PR lists it.
 | [0006](0006-scope-without-target-hardware.md) | Release 1.0.0 without a target board: what it claims and where the limits are written | accepted |
 | [0007](0007-websocket-layer-and-telemetry-pump.md) | The WebSocket layer and the telemetry pump | accepted |
 | [0008](0008-authentication-sessions-and-commands.md) | Authentication, sessions, hardening and the command endpoint | accepted |
+| [0009](0009-versions-freeze-packages-and-release.md) | Release 1.0.0: the versions, the freeze of the interfaces, the packages, the licences and the release | accepted |

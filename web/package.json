@@ -1,6 +1,6 @@
 {
   "name": "webhmi-web",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -16,8 +16,9 @@
     "build": "vite build",
     "package": "vite build && node scripts/precompress.mjs",
     "check-size": "node scripts/check-size.mjs",
+    "check-licences": "node scripts/check-licences.mjs",
     "e2e": "node e2e/smoke.mjs",
-    "verify": "npm run typecheck && npm test && npm run package && npm run check-size"
+    "verify": "npm run typecheck && npm test && npm run package && npm run check-size && npm run check-licences"
   },
   "dependencies": {
     "preact": "10.29.8"

@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "webhmi telemetry WebSocket",
-    "version": "1",
+    "version": "1.0.0",
     "description": "The messages of the telemetry WebSocket (GET /api/v1/telemetry, with an upgrade), version 1. It is in the form of the OpenAPI document of the HTTP API only so that the same checker reads both: OpenAPI describes no WebSocket. The prose is in telemetry-websocket.md. The tests hold the server to this document: a message it sends with a field that is not described here, or without one that is, fails them. A client, on the other hand, ignores the fields it does not know: adding a field to a message keeps the version, and changing the meaning of one, or removing it, is a new version."
   },
   "paths": {},

@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "about": "What each interface was in each version that was released (docs/adr/0009, section 3): the SHA-256 of the canonical form of its document. tests/unit/test_interfaces.cpp fails when a document changes and its version does not. Entries are added, never edited.",
+  "interfaces": {
+    "http-api": { "document": "docs/api/openapi.json", "versions": { "1.0.0": "a0a9fc007cbf82c68809ffedcdedab32f680811660291ed91d0e956809476940" } },
+    "websocket": { "document": "docs/api/telemetry-websocket.json", "versions": { "1.0.0": "26bda70883ca24d9079db30785eab752f4ecf1779d44a4d659f6e4362140a3b3" } },
+    "configuration": { "document": "docs/config/webhmi-config.schema.json", "versions": { "1.0.0": "0a78e1116093a7f9c70da10a14615e139425c718f12abb9a855dfb83262817a8" } },
+    "bridge": { "document": "include/webhmi/bridge/contract.h", "versions": { "1.0": "d8447e04ffc88d2c7474b4652738c6952ffabc31f6a1685f9d56fd4fca8c06a0" } }
+  }
+}

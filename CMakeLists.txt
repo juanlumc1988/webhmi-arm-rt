@@ -3,7 +3,7 @@
 # real-time workloads.
 
 cmake_minimum_required(VERSION 3.20)
-project(webhmi-arm-rt VERSION 0.0.0 LANGUAGES CXX)
+project(webhmi-arm-rt VERSION 1.0.0 LANGUAGES CXX)
 
 option(WEBHMI_BUILD_TESTS  "Build the unit tests" ON)
 option(WEBHMI_BUILD_SERVER "Build the HTTP server and the daemon" ON)
@@ -291,6 +291,12 @@ if(WEBHMI_BUILD_SERVER)
             PRIVATE webhmi_bench_app webhmi::http_mongoose Threads::Threads)
         webhmi_configure(webhmi-bench-mongoose 17)
     endif()
+endif()
+
+# What is installed and packaged (E9.1, docs/adr/0009): the daemon, its tools, the units, the
+# example configuration and the documents. Only with the server: there is no daemon without it.
+if(WEBHMI_BUILD_SERVER)
+    include(WebhmiPackaging)
 endif()
 
 if(WEBHMI_BUILD_TESTS)

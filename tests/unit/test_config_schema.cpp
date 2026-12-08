@@ -59,7 +59,7 @@ protected:
 TEST_F(ConfigSchema, UsesOnlyWhatTheTestsValidatorUnderstands) {
     // The root has the metadata of a schema document; what is checked is the rest.
     Json body = schema_;
-    for (const char* meta : {"$schema", "title", "description"}) {
+    for (const char* meta : {"$schema", "title", "version", "description"}) {
         body.erase(meta);
     }
     const OpenApiValidator validator(schema_);

@@ -119,6 +119,11 @@ jobs:
       - name: Install
         run: npm ci
 
+      # The licence texts of what the front end bundles are the ones that npm installed
+      # (licenses/, docs/adr/0009).
+      - name: Licence texts
+        run: npm run check-licences
+
       - name: Typecheck
         run: npm run typecheck
 

@@ -39,7 +39,9 @@ add_executable(webhmi_unit_tests
     unit/test_net_address.cpp
     unit/test_http_router.cpp
     unit/test_http_types.cpp
+    unit/test_interfaces.cpp
     unit/test_latency_stats.cpp
+    unit/test_licences.cpp
     unit/test_openapi_validator.cpp
     unit/test_os_resources.cpp
     unit/test_platform.cpp
@@ -71,6 +73,7 @@ if(CMAKE_CROSSCOMPILING_EMULATOR)
 endif()
 target_compile_definitions(webhmi_unit_tests PRIVATE
     WEBHMI_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    WEBHMI_NLOHMANN_JSON_SOURCE_DIR="${nlohmann_json_SOURCE_DIR}"
     WEBHMI_EXPECTED_VERSION="${PROJECT_VERSION}"
     WEBHMI_EXPECTED_ARCH="${WEBHMI_EXPECTED_ARCH}"
     WEBHMI_EXPECTED_POINTER_BYTES=${CMAKE_SIZEOF_VOID_P})
@@ -108,8 +111,32 @@ if(WEBHMI_BUILD_SERVER)
         unit/test_ws_contract.cpp)
     target_link_libraries(webhmi_unit_tests PRIVATE webhmi::http_httplib webhmi::api webhmi::daemon
         webhmi_bench_app httplib::httplib)
+    target_compile_definitions(webhmi_unit_tests PRIVATE WEBHMI_HTTPLIB_SOURCE_DIR="${httplib_SOURCE_DIR}")
     add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim webhmi-bench-httplib webhmi-bench-baseline
         webhmi-bench-ws-httplib webhmi-ws-load)
+    # What is installed (E9.1, docs/adr/0009): the build tree installed into a staging root, as an
+    # image builder does it, and looked at there; the programs run from it, through the emulator in
+    # a cross build. A build that links Mongoose is never installed, and says so.
+    if(WEBHMI_WITH_MONGOOSE)
+        add_test(NAME package_refuses_mongoose
+                 COMMAND "${PROJECT_SOURCE_DIR}/scripts/check-package.sh" --refuses-mongoose
+                         --build-dir "${PROJECT_BINARY_DIR}")
+        set_tests_properties(package_refuses_mongoose PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
+    elseif(NOT WEBHMI_EXPECTED_ARCH STREQUAL "unknown")
+        set(WEBHMI_PACKAGE_TEST_ARCH "${WEBHMI_EXPECTED_ARCH}")
+        if(WEBHMI_PACKAGE_TEST_ARCH STREQUAL "arm")
+            set(WEBHMI_PACKAGE_TEST_ARCH armv7)
+        endif()
+        set(WEBHMI_PACKAGE_TEST_ARGS --build-dir "${PROJECT_BINARY_DIR}"
+            --arch "${WEBHMI_PACKAGE_TEST_ARCH}" --version "${PROJECT_VERSION}")
+        if(CMAKE_CROSSCOMPILING_EMULATOR)
+            string(REPLACE ";" " " WEBHMI_PACKAGE_TEST_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR}")
+            list(APPEND WEBHMI_PACKAGE_TEST_ARGS --emulator "${WEBHMI_PACKAGE_TEST_EMULATOR}")
+        endif()
+        add_test(NAME package_staging
+                 COMMAND "${PROJECT_SOURCE_DIR}/scripts/check-package.sh" ${WEBHMI_PACKAGE_TEST_ARGS})
+        set_tests_properties(package_staging PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
+    endif()
     # The contract every adapter has to meet is run against the Mongoose one too when it is built.
     if(WEBHMI_WITH_MONGOOSE)
         target_sources(webhmi_unit_tests PRIVATE unit/test_mongoose_server.cpp)
@@ -160,6 +187,11 @@ set_tests_properties(rt_sim_cli_rejects_a_bad_region_name PROPERTIES
 # The command lines of the scripts of the RT validation (tests/rt): they run on a machine that has
 # none of the tools they drive.
 add_test(NAME rt_scripts_command_lines COMMAND bash "${PROJECT_SOURCE_DIR}/tests/rt/test-scripts.sh")
+
+# The scripts that the release workflow runs (E9.4, docs/adr/0009): the version, the check of a tag, the
+# notes with their limits, the checksums and the test of whether CI passed. The workflow cannot be tried
+# before a tag, so what it runs is tried here, on trees made for the purpose. Needs jq.
+add_test(NAME release_scripts COMMAND bash "${PROJECT_SOURCE_DIR}/tests/release/test-release-scripts.sh")
 
 # scripts/stress.sh, which runs the unit tests as a CI runner does, against a stand-in for them.
 add_test(NAME stress_script COMMAND bash "${PROJECT_SOURCE_DIR}/tests/test-stress.sh")

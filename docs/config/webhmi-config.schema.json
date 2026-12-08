@@ -1,6 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "webhmi configuration",
+  "version": "1.0.0",
   "description": "The configuration file of the web side. Every key is optional: the profile named by `profile` (shared if none) supplies what the file does not say, and an object given for a section changes only the keys it contains. This schema is for editors; the program's own validation is authoritative and also checks what a schema cannot say (the threads and WebSockets must not exceed the connections, a CPU may not be listed twice, a memory limit is 0 or enough for the stacks of the threads, the region name's characters, that a server that does not listen on the loopback names its hosts and asks for a login). Point an editor at it with a top-level \"$schema\" key, which the program accepts and ignores.",
   "type": "object",
   "additionalProperties": false,
