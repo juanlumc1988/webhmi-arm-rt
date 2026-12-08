@@ -111,6 +111,29 @@ if(WEBHMI_BUILD_SERVER)
         webhmi_bench_app httplib::httplib)
     add_dependencies(webhmi_unit_tests webhmid webhmi-rt-sim webhmi-bench-httplib webhmi-bench-baseline
         webhmi-bench-ws-httplib webhmi-ws-load)
+    # What is installed (E9.1, docs/adr/0009): the build tree installed into a staging root, as an
+    # image builder does it, and looked at there; the programs run from it, through the emulator in
+    # a cross build. A build that links Mongoose is never installed, and says so.
+    if(WEBHMI_WITH_MONGOOSE)
+        add_test(NAME package_refuses_mongoose
+                 COMMAND "${PROJECT_SOURCE_DIR}/scripts/check-package.sh" --refuses-mongoose
+                         --build-dir "${PROJECT_BINARY_DIR}")
+        set_tests_properties(package_refuses_mongoose PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
+    elseif(NOT WEBHMI_EXPECTED_ARCH STREQUAL "unknown")
+        set(WEBHMI_PACKAGE_TEST_ARCH "${WEBHMI_EXPECTED_ARCH}")
+        if(WEBHMI_PACKAGE_TEST_ARCH STREQUAL "arm")
+            set(WEBHMI_PACKAGE_TEST_ARCH armv7)
+        endif()
+        set(WEBHMI_PACKAGE_TEST_ARGS --build-dir "${PROJECT_BINARY_DIR}"
+            --arch "${WEBHMI_PACKAGE_TEST_ARCH}" --version "${PROJECT_VERSION}")
+        if(CMAKE_CROSSCOMPILING_EMULATOR)
+            string(REPLACE ";" " " WEBHMI_PACKAGE_TEST_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR}")
+            list(APPEND WEBHMI_PACKAGE_TEST_ARGS --emulator "${WEBHMI_PACKAGE_TEST_EMULATOR}")
+        endif()
+        add_test(NAME package_staging
+                 COMMAND "${PROJECT_SOURCE_DIR}/scripts/check-package.sh" ${WEBHMI_PACKAGE_TEST_ARGS})
+        set_tests_properties(package_staging PROPERTIES ENVIRONMENT "CMAKE=${CMAKE_COMMAND}")
+    endif()
     # The contract every adapter has to meet is run against the Mongoose one too when it is built.
     if(WEBHMI_WITH_MONGOOSE)
         target_sources(webhmi_unit_tests PRIVATE unit/test_mongoose_server.cpp)

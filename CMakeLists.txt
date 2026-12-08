@@ -293,6 +293,12 @@ if(WEBHMI_BUILD_SERVER)
     endif()
 endif()
 
+# What is installed and packaged (E9.1, docs/adr/0009): the daemon, its tools, the units, the
+# example configuration and the documents. Only with the server: there is no daemon without it.
+if(WEBHMI_BUILD_SERVER)
+    include(WebhmiPackaging)
+endif()
+
 if(WEBHMI_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)

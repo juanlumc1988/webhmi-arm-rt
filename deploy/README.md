@@ -22,14 +22,49 @@ deploy/
 
 ## Installing
 
+**From a package** (the release has one `.tar.gz` and one `.deb` for armv7 and for aarch64,
+[ADR-0009](../docs/adr/0009-versions-freeze-packages-and-release.md)). Both hold the same files: the daemon
+and `webhmi-passwd` in `/usr/bin`, the three units in `/usr/lib/systemd/system`, the front end in
+`/usr/share/webhmi/web`, the example configuration in `/etc/webhmi/webhmi.json`, and the documents and
+licences in `/usr/share/doc/webhmi`.
+
+```console
+# apt install ./webhmi-arm-rt_1.0.0_armhf.deb                          # a Debian-based board
+# tar -xzf webhmi-arm-rt-1.0.0-armv7.tar.gz -C /path/to/rootfs --no-overwrite-dir   # an image
+```
+
+The `.deb` keeps the administrator's `/etc/webhmi/webhmi.json` when it is upgraded (it is a
+conffile); the tarball replaces it, as unpacking over a file does. Neither creates the user nor starts
+anything: **a real-time board does not get a service started by an installation**.
+
+**The C library.** The packages are built with GCC 13 against glibc 2.39, and need on the board
+`libc6 >= 2.38` and `libstdc++6 >= 13.1` (the `.deb` says so, and a script holds that to what the
+programs use). An older image builds from source with its own toolchain, which is what the install
+rules are for:
+
+```console
+$ cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr -DWEBHMI_WEB_DIST=web/dist   # npm run package in web/ first
+$ cmake --build build
+$ DESTDIR=/path/to/rootfs cmake --install build --prefix /usr
+```
+
+Give `DESTDIR`: the configuration goes to the `/etc` of the machine that runs it (absolute: the units read
+`/etc/webhmi/webhmi.json` whatever the prefix is), and the units name `/usr/bin/webhmid`, so the prefix is
+`/usr` or their `ExecStart=` is changed with a drop-in. `cpack` makes the packages, and refuses a tree that
+was not configured for `/usr`. What is installed and nothing else is checked by
+`scripts/check-package.sh` (a test for the staging tree, in the release for each package).
+
+**By hand**, the same files:
+
 | From | To |
 |---|---|
-| `build/webhmid` | `/usr/bin/webhmid` |
+| `build/webhmid`, `build/webhmi-passwd` | `/usr/bin/` |
 | the unit of the profile that fits | `/etc/systemd/system/` (or the image's `/usr/lib/systemd/system/`) |
 | `etc/webhmi.json` | `/etc/webhmi/webhmi.json` |
 | `web/dist/` (`npm run package`) | `/usr/share/webhmi/web/` |
 
-Then a user and a group, `webhmi`, and `systemctl enable --now webhmid-shared.service`. One unit is
+Then a user and a group, `webhmi` (`useradd --system --user-group --no-create-home --shell /usr/sbin/nologin webhmi`),
+and `systemctl enable --now webhmid-shared.service`. One unit is
 enabled, not several: they all listen on the same port and read the same region.
 
 **The shared-memory region.** `webhmid` opens the region of the real-time process for reading and

@@ -1,0 +1,22 @@
+# What a package of webhmi-arm-rt holds, and nothing else (docs/adr/0009, section 5): one path
+# relative to the root of the file system per line, files only. scripts/check-package.sh compares
+# what is installed (a staging tree, a .tar.gz or a .deb) with this list, and adds the files of the
+# front end (usr/share/webhmi/web/...) when it is given the directory they came from.
+etc/webhmi/webhmi.json
+usr/bin/webhmi-passwd
+usr/bin/webhmid
+usr/lib/systemd/system/webhmid-dedicated.service
+usr/lib/systemd/system/webhmid-minimal.service
+usr/lib/systemd/system/webhmid-shared.service
+usr/share/doc/webhmi/CHANGELOG.md
+usr/share/doc/webhmi/LICENSE
+usr/share/doc/webhmi/README.md
+usr/share/doc/webhmi/api/openapi.json
+usr/share/doc/webhmi/api/telemetry-websocket.json
+usr/share/doc/webhmi/api/telemetry-websocket.md
+usr/share/doc/webhmi/config/README.md
+usr/share/doc/webhmi/config/webhmi-config.schema.json
+usr/share/doc/webhmi/deploy/README.md
+usr/share/doc/webhmi/deploy/examples/cpu-affinity.conf
+usr/share/doc/webhmi/deploy/examples/proxy-on-another-host.conf
+usr/share/doc/webhmi/hardware-validation.md
